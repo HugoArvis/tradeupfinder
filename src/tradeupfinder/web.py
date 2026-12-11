@@ -177,8 +177,12 @@ class App:
     """Etat partage du serveur : base, cle, taches."""
 
     def __init__(self, db: SkinDatabase, api_key: str, *, rate: int = 10,
-                 journal: Journal | None = None):
+                 journal: Journal | None = None, objectif: str = "ev"):
         self.db = db
+        # Panier retenu dans chaque collection par le balayage (voir
+        # `plan.OBJECTIFS`). Fixe au lancement du serveur : deux balayages
+        # sous deux objectifs se melangeraient dans le meme journal.
+        self.objectif = objectif
         self._api_key = api_key  # jamais expose
         self.rate = rate
         self.batches: dict[str, Batch] = {}
@@ -488,7 +492,8 @@ class App:
                 # Revente estimee sur CSFloat : on y achete et on y revend,
                 # pour retirer l'argent. Steam n'est plus interroge du tout,
                 # ce qui supprime aussi ses minutes d'attente quand il refuse.
-                plan = build_plan(self.db, col, RARITES[batch.rarity], source)
+                plan = build_plan(self.db, col, RARITES[batch.rarity], source,
+                                  objectif=self.objectif)
             except RateLimited:
                 # On NE retire PAS la collection de la file : le quota reviendra
                 # et elle sera retentee. Perdre une collection parce que l'API a
@@ -843,7 +848,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(*, host: str = "127.0.0.1", port: int = 8765, rate: int = 10,
-          open_browser: bool = True, db_path: str | None = None) -> None:
+          open_browser: bool = True, db_path: str | None = None,
+          objectif: str = "ev") -> None:
     """Demarre l'application locale."""
     key = csfloat_api_key()
     if not key:
@@ -852,7 +858,8 @@ def serve(*, host: str = "127.0.0.1", port: int = 8765, rate: int = 10,
         )
 
     handler = type("BoundHandler", (Handler,),
-                   {"app": App(SkinDatabase.load(db_path), key, rate=rate)})
+                   {"app": App(SkinDatabase.load(db_path), key, rate=rate,
+                                objectif=objectif)})
     # 127.0.0.1 et pas 0.0.0.0 : le serveur detient une cle API, il n'a rien a
     # faire sur le reseau local.
     serveur = ThreadingHTTPServer((host, port), handler)
@@ -2488,12 +2495,16 @@ def main(argv: list[str] | None = None) -> int:
                    help="requetes CSFloat par minute")
     p.add_argument("--no-open", action="store_true")
     p.add_argument("--db", default=None)
+    p.add_argument("--objectif", default="ev", choices=("ev", "pire-cas"),
+                   help="panier retenu par le balayage dans chaque collection : "
+                        "ev (defaut) ou pire-cas, le meilleur rendement de la "
+                        "pire sortie")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING)
     serve(port=args.port, rate=args.rate, open_browser=not args.no_open,
-          db_path=args.db)
+          db_path=args.db, objectif=args.objectif.replace("-", "_"))
     return 0
 
 

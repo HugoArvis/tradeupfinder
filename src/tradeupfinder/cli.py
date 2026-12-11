@@ -27,6 +27,7 @@ from .pricing.steam import CURRENCIES, SteamMarket
 from .plan import (
     CHANCES_MIN,
     FRAIS_RETRAIT,
+    MARGE_PIRE_CAS,
     BudgetEpuise,
     SourceMemorisee,
     build_plan,
@@ -391,7 +392,8 @@ def cmd_plan(args) -> int:
     print(f"Cle CSFloat {mask(key)} | {col.name} | {rarity.label}", file=sys.stderr)
     source = CSFloat(key, calls_per_minute=args.rate)
     reglages = dict(listings_per_skin=args.listings, safety_margin=args.margin,
-                    float_margin=args.float_margin)
+                    float_margin=args.float_margin,
+                    objectif=_objectif(args.objectif))
     if remplissage is not None:
         # Deux collections : chaque repartition de 1 a 10 entrees principales,
         # 10 compris -- le plan rendu peut donc rester mono s'il vaut mieux.
@@ -488,10 +490,17 @@ def cmd_plan(args) -> int:
     if plan.all_outcomes_profitable:
         print(
             f"\nTOUTES LES SORTIES SONT RENTABLES : quel que soit le skin obtenu,\n"
-            f"  vous gagnez entre {m(plan.worst_profit):+.2f} (pire cas) et "
+            f"  vous gagnez entre {m(plan.worst_profit):+.2f} (pire cas, "
+            f"{plan.worst_roi:+.1%} de la mise) et "
             f"{m(plan.best_profit):+.2f} (meilleur cas).\n"
             f"  Le tirage ne peut pas vous faire perdre."
         )
+        # Le pire cas est deja net des frais et de la decote de securite, mais
+        # pas de la decote de revente reelle (~8 % mesuree sur l'Arabesque) ni
+        # de la derive des deux semaines de cycle.
+        if plan.worst_roi is not None and plan.worst_roi < MARGE_PIRE_CAS:
+            print(f"  ATTENTION : pire cas sous {MARGE_PIRE_CAS:.0%} -- une "
+                  f"revente bradee ou une baisse du marche suffit a l'annuler.")
     elif plan.worst_profit is not None:
         print(
             f"\nLE TIRAGE PEUT VOUS FAIRE PERDRE : selon la sortie, "
@@ -1467,6 +1476,7 @@ def _balayer(args) -> int:
                          calls_per_minute=15, ttl_seconds=6 * 3600)
              if args.sell_market == "steam" else None)
     marche = "Steam" if steam is not None else "CSFloat"
+    objectif = _objectif(args.objectif)
     if steam is None:
         # Chaque annonce lue reste en memoire le temps du passage : les
         # melanges entre collections deja vues ne relisent rien.
@@ -1519,7 +1529,7 @@ def _balayer(args) -> int:
         print("  -- verifier une entree sur Steam donnera un chiffre plus eleve, "
               "sans que l'un des deux soit faux.", file=sys.stderr)
     file = list(cols)
-    faits, echecs, rentables = 0, 0, 0
+    faits, echecs, rentables, surs = 0, 0, 0, 0
     # Horloge sans la mise en veille : un portable endormi en plein passage ne
     # doit pas trouver son budget epuise au reveil.
     debut = horloge()
@@ -1537,10 +1547,10 @@ def _balayer(args) -> int:
                 plan = build_plan(db, col, rarity, source, sell_source=steam,
                                   sell_fees=FEE_MODELS["steam"],
                                   sell_to_usd=1.0 / usd_vers_devise,
-                                  deadline=debut + limite)
+                                  deadline=debut + limite, objectif=objectif)
             else:
                 plan = build_plan(db, col, rarity, source,
-                                  deadline=debut + limite)
+                                  deadline=debut + limite, objectif=objectif)
         except RateLimited:
             # On NE retire PAS la collection de la file : le quota reviendra.
             print(f"  quota epuise, pause de {args.pause // 60} min "
@@ -1615,31 +1625,56 @@ def _balayer(args) -> int:
             alt += "  [FRAGILE : ne tient qu'en arrivant premier]"
         elif plan.deep_profitability is not None:
             alt += f"  [a -3 annonces : {plan.deep_profitability:.0%}]"
+        if plan.all_outcomes_profitable:
+            surs += 1
         print(f"  [{prof:>5.0%}] {col.name:<40} {marque} "
-              f"({faits}/{len(cols)}){alt}{repli}", file=sys.stderr)
+              f"({faits}/{len(cols)}){_marque_sur(plan)}{alt}{repli}",
+              file=sys.stderr)
 
         # Melanges avec les collections proches du point mort deja vues dans
         # ce passage. Revente CSFloat seulement : c'est la que le plan mixte
         # sait valoriser.
         if steam is None:
             for mixte in melanges_gagnants(db, col, plan, candidats_melange, rarity,
-                                           source, deadline=debut + limite):
+                                           source, deadline=debut + limite,
+                                           objectif=objectif):
                 p_mixte = _plan_payload(mixte, args.currency, usd_vers_devise)
                 journal.save_plan(p_mixte, rarity=args.rarity,
                                   collection_id=f"{col.id}+{mixte.remplissage.id}")
                 if p_mixte["profitability"] >= 1.0:
                     rentables += 1
-                print(f"  [{p_mixte['profitability']:>5.0%}] {mixte.nom}  << melange",
-                      file=sys.stderr)
+                if mixte.all_outcomes_profitable:
+                    surs += 1
+                print(f"  [{p_mixte['profitability']:>5.0%}] {mixte.nom}  << melange"
+                      f"{_marque_sur(mixte)}", file=sys.stderr)
             candidats_melange.append((col, plan))
 
     duree = (horloge() - debut) / 60
     print()
     print(f"Balayage termine en {duree:.0f} min : {faits} calculees, "
-          f"{rentables} rentables, {echecs} sans resultat.")
+          f"{rentables} rentables, dont {surs} gagnants quelle que soit la "
+          f"sortie, {echecs} sans resultat.")
     print("L'interface les affiche sans recalculer : python -m tradeupfinder.web")
     journal.close()
     return 10 if rentables else 0
+
+
+def _objectif(valeur: str) -> str:
+    """Nom de l'objectif en ligne de commande -> nom interne (`pire-cas`)."""
+    return valeur.replace("-", "_")
+
+
+def _marque_sur(plan) -> str:
+    """Marqueur d'un plan gagnant quelle que soit la sortie, ou rien.
+
+    Le rendement de la pire sortie est le chiffre qui decide un contrat isole :
+    il doit couvrir la decote de revente (~8 % mesuree) et deux semaines de
+    derive. L'afficher evite de prendre un +1 % pour un contrat sur.
+    """
+    if not plan.all_outcomes_profitable or plan.worst_roi is None:
+        return ""
+    serre = "" if plan.worst_roi >= MARGE_PIRE_CAS else " SERRE"
+    return f"  [SUR{serre} : pire cas {plan.worst_roi:+.0%}]"
 
 
 def _plan_payload(plan, devise: str, taux: float = 1.0) -> dict:
@@ -1851,6 +1886,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--frais-retrait", type=float, default=FRAIS_RETRAIT,
                    help="frais de retrait CSFloat (defaut 0.025, palier sous "
                         "2 500 $ de ventes cumulees ; 0.005 au-dela de 100 000 $)")
+    s.add_argument("--objectif", default="ev", choices=("ev", "pire-cas"),
+                   help="panier retenu dans chaque collection : ev, le meilleur "
+                        "gain espere (defaut) ; pire-cas, le meilleur rendement "
+                        "de la pire sortie -- pour les contrats isoles, "
+                        "gagnants quoi qu'il sorte")
     s.set_defaults(func=cmd_plan)
 
     s = sub.add_parser(
@@ -2035,6 +2075,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="marche ou estimer la revente des sorties (defaut "
                         "csfloat : on y revend pour retirer l'argent)")
     s.add_argument("--api-key", default=None)
+    s.add_argument("--objectif", default="ev", choices=("ev", "pire-cas"),
+                   help="panier retenu dans chaque collection : ev, le meilleur "
+                        "gain espere (defaut) ; pire-cas, le meilleur rendement "
+                        "de la pire sortie -- pour les contrats isoles, "
+                        "gagnants quoi qu'il sorte")
     s.add_argument("--db", default=None)
 
     s = sub.add_parser("schedule",

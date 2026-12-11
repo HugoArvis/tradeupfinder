@@ -387,6 +387,29 @@ partagés par `scan --rank`, `inventory --rank` et les deux listes de
 l'application web, qui reclassent **côté client** : réordonner des contrats déjà
 calculés ne doit rien recoûter en quota.
 
+**Mais reclasser ne retrouve pas un panier jeté.** `build_plan` teste chaque
+palier d'usure des sorties et n'en garde **qu'un** par collection : celui du
+meilleur gain espéré. Or ce panier vise souvent une sortie rare et chère au
+prix d'une sortie perdante, quand un palier voisin rendait toutes les sorties
+gagnantes pour une espérance plus faible. Ce second panier était calculé puis
+jeté : aucun classement en aval ne pouvait le faire apparaître. D'où
+l'`objectif` de la sélection (`plan.OBJECTIFS`), choisi au lancement —
+`plan --objectif pire-cas`, `sweep --objectif pire-cas`,
+`python -m tradeupfinder.web --objectif pire-cas` : `"pire_cas"` retient le
+meilleur **rendement de la pire sortie** (`Plan.worst_roi`), puis l'espérance à
+égalité, et les mélanges ne sont gardés que s'ils battent leurs monos sur ce
+même pire cas. Un rendement plutôt qu'un montant : le panier le plus cher a
+souvent le meilleur pire cas en euros et le moins bon par euro engagé.
+
+Deux limites : la sélection compare les paliers **avant**
+`_revaloriser_sur_ventes`, qui peut encore abaisser une sortie — le chiffre
+affiché reste celui d'après ; et `MARGE_PIRE_CAS` (10 %) n'est qu'un seuil
+d'alerte (`[SUR SERRE]` dans `sweep`), car le pire cas est net des frais et de
+la décote de sécurité, mais pas de la décote de revente réelle (~8 % sur
+l'Arabesque) ni de deux semaines de dérive. La formule de probabilité
+multi-collection, encore incertaine, n'y entre pas : un contrat gagnant quelle
+que soit la sortie l'est quelles que soient les probabilités.
+
 **Un ordre d'achat ne subit pas le prix, il le fixe** — d'où la commande
 `orders`, qui renverse le calcul : au lieu de `profit = EV − coût(marché)`, elle
 résout `budget = EV / (1 + rendement visé)` et en déduit le prix maximal de

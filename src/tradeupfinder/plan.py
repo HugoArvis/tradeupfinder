@@ -464,6 +464,10 @@ class Plan:
     # plan estime sur CSFloat ne se comparent pas : le premier compte en
     # monnaie Steam, le second en argent retirable.
     sell_market: str = "CSFloat"
+    # Ce que la selection a maximise (voir `OBJECTIFS`). Deux plans de la meme
+    # collection calcules sous deux objectifs peuvent viser deux paliers
+    # differents : sans ce champ, rien ne dirait pourquoi.
+    objectif: str = "ev"
     # Contrat a deux collections : `collection` est la principale, celle dont
     # on vise les sorties ; `remplissage` fournit le reste des dix entrees.
     remplissage: Collection | None = None
@@ -750,6 +754,17 @@ class Plan:
         return max(o.net_value for o in self.result.outcomes) - self.result.cost
 
     @property
+    def worst_roi(self) -> float | None:
+        """Rendement de la PIRE sortie : (pire net - cout) / cout.
+
+        C'est le chiffre qui decide un contrat isole. +12 % veut dire : quelle
+        que soit la sortie, on recupere la mise plus 12 % -- de quoi encaisser
+        la decote de revente (~8 % mesuree) et la derive des deux semaines de
+        cycle.
+        """
+        return rendement_pire_cas(self.result)
+
+    @property
     def all_outcomes_profitable(self) -> bool:
         """Vrai si CHAQUE sortie couvre la mise : on gagne quoi qu'il arrive.
 
@@ -828,6 +843,60 @@ class Plan:
         return lignes
 
 
+#: Ce que la selection maximise a l'interieur d'une collection.
+#:
+#: "ev" : le gain espere, comportement historique. Il convient a qui repete un
+#: contrat assez de fois pour atteindre sa moyenne.
+#:
+#: "pire_cas" : le rendement de la PIRE sortie, puis le gain espere a egalite.
+#: C'est la strategie du contrat isole, gagnant quoi qu'il sorte. Les deux
+#: objectifs ne retiennent pas le meme palier : le panier au meilleur gain
+#: espere vise souvent une sortie rare et chere, au prix d'une sortie
+#: perdante ; un palier voisin peut rendre toutes les sorties gagnantes pour
+#: un gain espere plus faible. Avec "ev", ce panier-la etait calcule puis
+#: jete sans jamais etre montre.
+OBJECTIFS = ("ev", "pire_cas")
+
+#: Rendement de la pire sortie a partir duquel un contrat isole est juge
+#: confortable. Le pire cas est deja net des frais et de la decote de securite
+#: (`safety_margin`), mais pas de la decote de revente reelle -- ~8 % sous la
+#: plus basse annonce, mesuree sur l'Arabesque en octobre 2026 -- ni de la
+#: derive des deux semaines de cycle. En dessous, un contrat "sur" se perd
+#: sur une revente bradee.
+MARGE_PIRE_CAS = 0.10
+
+
+def rendement_pire_cas(result: TradeUpResult) -> float | None:
+    """(pire sortie nette - cout) / cout, ou None sans sortie ni cout.
+
+    Une sortie sans prix compte pour zero (c'est ce que `evaluate` lui donne) :
+    le pire cas devient alors la perte de la mise, ce qui est le bon sens de
+    l'erreur.
+
+    Un rendement plutot qu'un montant : entre deux paliers d'une meme
+    collection, le panier le plus cher a souvent le meilleur pire cas en
+    euros, et le moins bon par euro engage. A budget borne, c'est le second
+    qui compte.
+    """
+    if not result.outcomes or not result.cost:
+        return None
+    pire = min(o.net_value for o in result.outcomes)
+    return (pire - result.cost) / result.cost
+
+
+def _verifie_objectif(objectif: str) -> None:
+    if objectif not in OBJECTIFS:
+        raise ValueError(f"Objectif inconnu : {objectif!r} (attendu : {OBJECTIFS})")
+
+
+def _cle_objectif(result: TradeUpResult, objectif: str) -> tuple:
+    """Cle de comparaison de deux paniers, la plus grande l'emporte."""
+    if objectif == "pire_cas":
+        pire = rendement_pire_cas(result)
+        return (float("-inf") if pire is None else pire, result.ev_profit)
+    return (result.ev_profit,)
+
+
 def build_plan(
     db: SkinDatabase,
     collection: Collection,
@@ -843,12 +912,14 @@ def build_plan(
     sell_to_usd: float = 1.0,
     sell_basis: str = "sales",
     deadline: float | None = None,
+    objectif: str = "ev",
 ) -> Plan | None:
     """Construit le meilleur panier realisable avec ce qui est en vente.
 
     Balaye les paliers d'usure de la sortie (l'EV est constante par morceaux) et,
     pour chacun, cherche les 10 annonces les moins cheres dont la moyenne de
-    float tient sous la frontiere.
+    float tient sous la frontiere. `objectif` (voir `OBJECTIFS`) dit lequel de
+    ces paniers retenir : le meilleur gain espere, ou le meilleur pire cas.
 
     `sell_source` designe le marche de REVENTE de la sortie. Sans lui, la
     sortie est valorisee au prix CSFloat moins 2 % -- ce qui suppose qu'on
@@ -868,6 +939,7 @@ def build_plan(
     frontiere et la sortie perd un palier -- ce qui, sur The Bank, transforme
     +5.35 en -7.53. La marge achete de la tolerance a la substitution.
     """
+    _verifie_objectif(objectif)
     outcomes = collection.outcomes_for_input_rarity(rarity)
     if not outcomes:
         return None
@@ -912,7 +984,8 @@ def build_plan(
             items, outcomes_map, pricer,
             cliff_distance=_distance_a_la_falaise(atteint, frontieres),
         )
-        if meilleur is None or result.ev_profit > meilleur.result.ev_profit:
+        if (meilleur is None
+                or _cle_objectif(result, objectif) > _cle_objectif(meilleur.result, objectif)):
             meilleur = Plan(
                 result=result,
                 options=tuple(selection),
@@ -921,6 +994,7 @@ def build_plan(
                 listings_examined=examinees,
                 float_budget=budget,
                 sell_market=nom_marche(sell_source),
+                objectif=objectif,
                 replis=pricer.replis,
                 downgrade_net=_net_si_palier_rate(result, pricer),
                 exit_value=_valeur_de_revente(selection, pricer, sell_fee),
@@ -990,8 +1064,24 @@ SEUIL_MELANGE = 0.95
 GAIN_MIN_MELANGE = 0.05
 
 
+def _bat_ses_monos(mixte, monos, objectif) -> bool:
+    """Le melange fait-il mieux que le meilleur de ses contrats mono ?
+
+    Meme ecart minimal dans les deux objectifs (`GAIN_MIN_MELANGE`, en USD) :
+    sur le gain espere avec "ev", sur le gain de la pire sortie avec
+    "pire_cas". Un melange qui ne fait que gagner en esperance en degradant le
+    pire cas n'a rien a faire dans un balayage de contrats surs.
+    """
+    if objectif == "pire_cas":
+        a_battre = [p.worst_profit for p in monos if p.worst_profit is not None]
+        return (mixte.worst_profit is not None and bool(a_battre)
+                and mixte.worst_profit > max(a_battre) + GAIN_MIN_MELANGE)
+    meilleur_mono = max(p.result.ev_profit for p in monos)
+    return mixte.result.ev_profit > meilleur_mono + GAIN_MIN_MELANGE
+
+
 def melanges_gagnants(db, collection, plan, candidats, rarity, source, *,
-                      deadline=None):
+                      deadline=None, objectif="ev"):
     """Les melanges de `collection` avec des collections deja calculees qui
     battent leurs deux contrats mono.
 
@@ -1002,6 +1092,7 @@ def melanges_gagnants(db, collection, plan, candidats, rarity, source, *,
     """
     from .pricing.http import RateLimited
 
+    _verifie_objectif(objectif)
     if plan is None or plan.result.profitability < SEUIL_MELANGE:
         return []
     trouves = []
@@ -1010,7 +1101,7 @@ def melanges_gagnants(db, collection, plan, candidats, rarity, source, *,
             continue
         try:
             mixte = build_plan_mixte(db, collection, autre, rarity, source,
-                                     deadline=deadline)
+                                     deadline=deadline, objectif=objectif)
         except (RateLimited, BudgetEpuise):
             break
         except Exception:  # noqa: BLE001 - un melange rate n'arrete rien
@@ -1019,8 +1110,7 @@ def melanges_gagnants(db, collection, plan, candidats, rarity, source, *,
             continue
         if mixte.result.unpriced_probability > 0.02:
             continue
-        meilleur_mono = max(plan.result.ev_profit, plan_autre.result.ev_profit)
-        if mixte.result.ev_profit > meilleur_mono + GAIN_MIN_MELANGE:
+        if _bat_ses_monos(mixte, (plan, plan_autre), objectif):
             trouves.append(mixte)
     return trouves
 
@@ -1050,6 +1140,7 @@ def build_plan_mixte(
     sell_fee: float = 0.02,
     float_margin: float = 0.005,
     deadline: float | None = None,
+    objectif: str = "ev",
 ) -> Plan | None:
     """Le meilleur panier qui melange deux collections, sur annonces reelles.
 
@@ -1063,8 +1154,10 @@ def build_plan_mixte(
     Chaque palier d'usure des sorties des DEUX collections est teste, avec
     chaque repartition de 1 a 10 entrees principales (10 = le contrat mono,
     pour comparer dans le meme calcul). Le panier de chaque couple est exact
-    (`combiner_fronts`). Revente estimee sur CSFloat.
+    (`combiner_fronts`). Revente estimee sur CSFloat. `objectif` : comme pour
+    `build_plan`.
     """
+    _verifie_objectif(objectif)
     out_p = principale.outcomes_for_input_rarity(rarity)
     if not out_p:
         return None
@@ -1097,7 +1190,9 @@ def build_plan_mixte(
             atteint = sum(o.normalized for o in selection) / TRADEUP_INPUT_COUNT
             result = evaluate(items, outcomes_map, pricer,
                               cliff_distance=_distance_a_la_falaise(atteint, frontieres))
-            if meilleur is None or result.ev_profit > meilleur.result.ev_profit:
+            if (meilleur is None
+                    or _cle_objectif(result, objectif)
+                    > _cle_objectif(meilleur.result, objectif)):
                 meilleur = Plan(
                     result=result,
                     options=tuple(selection),
@@ -1107,6 +1202,7 @@ def build_plan_mixte(
                     float_budget=budget,
                     remplissage=remplissage if n < TRADEUP_INPUT_COUNT else None,
                     n_principale=n,
+                    objectif=objectif,
                     replis=pricer.replis,
                     downgrade_net=_net_si_palier_rate(result, pricer),
                     exit_value=_valeur_de_revente(selection, pricer, sell_fee),
@@ -1514,6 +1610,7 @@ def plan_payload(plan: Plan, devise: str, conv=None) -> dict:
         # CSFloat contre 0,11 sur Steam. Les deux chiffres sont justes.
         "buy_market": "CSFloat",
         "sell_market": plan.sell_market,
+        "objectif": plan.objectif,
         "cost": c(r.cost),
         "net": c(r.ev_net),
         "profit": c(r.ev_profit),
@@ -1585,6 +1682,8 @@ def plan_payload(plan: Plan, devise: str, conv=None) -> dict:
         # divergerait de `below_floor` si la constante changeait.
         "order_floor": STEAM_MIN_PRICE,
         "worst_profit": opt(plan.worst_profit),
+        # Un rapport, pas un montant : il ne se convertit pas.
+        "worst_roi": arrondi(plan.worst_roi),
         "best_profit": opt(plan.best_profit),
         "all_profitable": plan.all_outcomes_profitable,
         "replis": plan.replis,

@@ -383,6 +383,8 @@ def test_le_payload_du_balayage_convertit_tous_les_montants():
         worst_profit = 1.0
         best_profit = 3.0
         all_outcomes_profitable = True
+        worst_roi = 0.09
+        objectif = "ev"
         downgrade_profit = -1.0
         replis = 0
         alt_cost = 14.0            # le meme panier coute plus cher sur Steam
@@ -585,16 +587,22 @@ def test_sweep_enregistre_les_melanges_gagnants(monkeypatch, tmp_path):
         result=types.SimpleNamespace(unpriced_probability=0.0, profitability=1.0,
                                      ev_profit=0.1),
         valorisation_de_repli=False, replis=0, alt_profitability=None,
-        fragile=False, deep_profitability=1.0, sorties_peu_liquides=(), sorties_en_hausse=())
+        fragile=False, deep_profitability=1.0, sorties_peu_liquides=(),
+        sorties_en_hausse=(), all_outcomes_profitable=False, worst_roi=None)
     essais = []
+    objectifs = []
 
-    def melanges(db, col, plan, candidats, rarity, source, deadline=None):
+    def melanges(db, col, plan, candidats, rarity, source, deadline=None,
+                 objectif="ev"):
         essais.append([c.id for c, _ in candidats])
+        objectifs.append(objectif)
         if not candidats:
             return []
         autre = candidats[0][0]
         return [types.SimpleNamespace(nom=f"{col.name} + {autre.name} (6/4)",
-                                      remplissage=autre)]
+                                      remplissage=autre,
+                                      all_outcomes_profitable=True,
+                                      worst_roi=0.12)]
 
     chemin = tmp_path / "j.db"
     monkeypatch.setattr(cli, "build_plan", lambda *a, **k: faux_plan)
@@ -607,9 +615,12 @@ def test_sweep_enregistre_les_melanges_gagnants(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "Journal", lambda: Journal(chemin))
     monkeypatch.setattr(cli, "csfloat_api_key", lambda k: "cle")
     code = cli.main(["sweep", "--rarity", "mil-spec", "--collections",
-                     "The Bank Collection", "The Dust 2 Collection"])
+                     "The Bank Collection", "The Dust 2 Collection",
+                     "--objectif", "pire-cas"])
 
     assert code == 10
+    # L'objectif suit jusqu'aux melanges, sous son nom interne.
+    assert objectifs == ["pire_cas", "pire_cas"]
     assert essais[0] == [] and len(essais[1]) == 1
     ids = [r[0] for r in sqlite3.connect(chemin).execute(
         "SELECT collection_id FROM plans")]
