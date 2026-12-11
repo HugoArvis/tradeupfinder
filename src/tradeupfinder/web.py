@@ -46,7 +46,7 @@ from .models import Rarity
 from .plan import CSFloatPricer, Plan, build_plan, plan_payload
 from .pricing.csfloat import CSFloat
 from .pricing.http import RateLimited
-from .remplacement import chercher_remplacant
+from .remplacement import chercher_remplacant, etat_du_float
 
 log = logging.getLogger(__name__)
 
@@ -629,16 +629,13 @@ class App:
             "notes": c.notes,
             "planned_cost": round(c.planned_cost, 2),
             "planned_profit": round(c.planned_profit, 2),
-            "planned_avg_float": round(c.planned_avg_float, 5),
             "spent": round(c.spent, 2),
             "purchased": len(c.purchased),
             "complete": c.complete,
-            "actual_avg_float": (
-                round(c.actual_avg_float, 5) if c.actual_avg_float is not None else None
-            ),
-            "float_drift": (
-                round(c.float_drift, 5) if c.float_drift is not None else None
-            ),
+            # Moyenne NORMALISEE des dix entrees et paliers de sortie qu'elle
+            # donne ; None si le plan ne permet pas le calcul.
+            "float_state": etat_du_float(
+                self.db, self.journal.plan_payload(c.plan_id) or {}, c.items),
             "craftable_at": c.craftable_at,
             "craftable": c.craftable,
             "items": [
@@ -2145,13 +2142,27 @@ function quandContrat(c) {
   return 'créé le ' + dt(c.created_at);
 }
 
+// Le float d'un contrat suivi se juge sur les paliers de SORTIE, a partir de
+// la moyenne NORMALISEE des dix entrees, calculee par le serveur. La version
+// precedente comparait la moyenne des floats affiches des seuls objets achetes
+// a celle des dix du plan : la regle meme qui a fait rater le contrat Bank.
 function deriveContrat(c) {
-  if (c.float_drift === null || c.float_drift === undefined) return '';
-  const gros = Math.abs(c.float_drift) > 0.003;
-  return '<div class="' + (gros ? 'warn' : 'muted') + '">Float moyen réel : <b>' +
-    c.actual_avg_float.toFixed(4) + '</b> (prévu ' + c.planned_avg_float.toFixed(4) +
-    ', écart ' + (c.float_drift >= 0 ? '+' : '') + c.float_drift.toFixed(4) + ')' +
-    (gros ? ' &mdash; vérifiez que la sortie n&rsquo;a pas changé de palier.' : '') +
+  const f = c.float_state;
+  if (!f) return '';
+  const changees = f.changed_outcomes || [];
+  if (changees.length) {
+    return '<div class="warn"><b>Une sortie change de palier :</b> ' +
+      changees.map(o => o.name + ' passerait en ' + o.now).join(', ') +
+      '. Le gain prévu ne tient plus ; cherchez un remplaçant pour les ' +
+      'entrées encore à acheter.</div>';
+  }
+  if (Math.abs(f.drift) < 1e-5) return '';
+  return '<div class="' + (f.tight ? 'warn' : 'muted') + '">Moyenne normalisée ' +
+    'des 10 : <b>' + f.avg_normalized.toFixed(4) + '</b> (prévu ' +
+    f.planned_avg_normalized.toFixed(4) + ', écart ' + (f.drift >= 0 ? '+' : '') +
+    f.drift.toFixed(4) + ') · marge avant une frontière ' + f.tolerance.toFixed(4) +
+    (f.tight ? ' &mdash; la moindre entrée plus haute ou plus basse fera ' +
+      'changer une sortie de palier.' : ', les sorties gardent leur palier.') +
     '</div>';
 }
 

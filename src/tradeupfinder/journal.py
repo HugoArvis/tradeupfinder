@@ -133,23 +133,10 @@ class Contract:
     def complete(self) -> bool:
         return len(self.purchased) >= 10
 
-    @property
-    def actual_avg_float(self) -> float | None:
-        """Moyenne des floats REELLEMENT achetes.
-
-        C'est cette valeur qui determine l'usure de sortie, pas celle du plan.
-        Elle derive des qu'un substitut remplace une annonce partie.
-        """
-        achetes = self.purchased
-        if not achetes:
-            return None
-        return sum(i.float_value for i in achetes) / len(achetes)
-
-    @property
-    def float_drift(self) -> float | None:
-        """Ecart entre la moyenne reelle et celle prevue."""
-        reel = self.actual_avg_float
-        return None if reel is None else reel - self.planned_avg_float
+    # La derive du float ne se calcule pas ici : elle exige les ranges des
+    # skins pour normaliser, que le journal ne connait pas. Moyenner les
+    # floats affiches, comme le faisait `actual_avg_float`, est la regle que
+    # CLAUDE.md interdit. Voir `remplacement.etat_du_float`.
 
     @property
     def craftable_at(self) -> float | None:
