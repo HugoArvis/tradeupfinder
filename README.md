@@ -90,31 +90,33 @@ le cache SQLite. Les scans suivants peuvent tourner en `--offline`.
 
 ### Probabilité d'une sortie
 
-Chaque objet d'entrée dépose un ticket pour **sa** collection ; le tirage est
-uniforme sur l'ensemble des paires (ticket, sortie possible de sa collection) :
+On tire une entrée, ce qui désigne une collection, puis un skin uniformément
+dans cette collection :
 
 ```
-P(sortie s ∈ collection C) = n_C / Σ_C' ( n_C' × k_C' )
+P(collection C)       = n_C / N
+P(un skin donné de C) = n_C / (N × k_C)
 ```
 
-où `n_C` = entrées venant de C, `k_C` = skins de sortie de C à la rareté cible.
-
-Conséquence contre-intuitive : à nombre d'entrées égal, une collection avec
-**peu** de sorties possibles est globalement **moins** probable. Cinq entrées
-d'une collection à 2 sorties + cinq d'une collection à 10 sorties donnent
-16,7 % / 83,3 %, pas 50/50.
+où `n_C` = entrées venant de C, `N` = entrées dont la collection a des sorties,
+`k_C` = skins de sortie de C à la rareté cible. La part d'une collection ne
+dépend que de ses entrées : cinq entrées de chaque côté donnent 50 / 50, qu'une
+collection ait deux sorties ou dix. Corrigé en septembre 2026 (voir CLAUDE.md) :
+le projet pondérait auparavant par le nombre de sorties.
 
 ### Float de sortie
 
 ```
-moyenne     = (1/10) × Σ floats absolus des entrées
+normalisé_i  = (float_i − min_i) / (max_i − min_i)     pour chaque entrée
+moyenne      = (1/10) × Σ normalisé_i
 float_sortie = moyenne × (max_cible − min_cible) + min_cible
 ```
 
-Deux pièges évités : la moyenne porte sur les floats **absolus** (pas
-normalisés dans le range de l'entrée), et le remap utilise le range du skin de
-**sortie**. C'est pourquoi un skin à `min_float = 0.10` ne peut jamais sortir en
-Factory New, quelles que soient les entrées.
+Deux pièges évités : la moyenne porte sur les floats **normalisés** dans le
+range de chaque entrée (moyenner les floats affichés a prédit du Factory New
+là où un contrat réel a produit du Minimal Wear), et le remap utilise le range
+du skin de **sortie**. C'est pourquoi un skin à `min_float = 0.10` ne peut
+jamais sortir en Factory New, quelles que soient les entrées.
 
 ## L'astuce qui rend le scan traitable
 
