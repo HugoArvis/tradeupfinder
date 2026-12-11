@@ -1044,6 +1044,7 @@ def _plan_avec_ventes(ventes):
     @_dc
     class Vente:
         price: float
+        float_value: float | None = None
         plain: bool = True
 
     db = SkinDatabase.from_dict({"version": "t", "collections": [{
@@ -1063,7 +1064,9 @@ def _plan_avec_ventes(ventes):
             return [{"ventes": 4}]
 
         def sales_history(self, nom):
-            return [Vente(p) for p in ventes] if nom == "Sortie (Factory New)" else []
+            if nom != "Sortie (Factory New)":
+                return []
+            return [Vente(*v) if isinstance(v, tuple) else Vente(v) for v in ventes]
 
     return build_plan(db, db.collection("c"), Rarity.MIL_SPEC, Source())
 
@@ -1077,6 +1080,27 @@ def test_des_ventes_plus_basses_que_l_annonce_abaissent_la_valeur():
 
 def test_des_ventes_plus_hautes_ne_relevent_jamais_la_valeur():
     plan = _plan_avec_ventes([25.0, 26.0, 27.0, 28.0, 29.0])
+    assert plan.sur_ventes == 0
+    assert plan.result.ev_net == pytest.approx(20.0 * 0.98 * 0.95)
+
+
+def test_la_sortie_se_plafonne_aux_ventes_proches_de_son_float():
+    """La sortie tombe a 0,02. Les ventes a bas float, plus cheres, tiraient
+    la mediane du palier au-dessus de l'annonce : rien n'etait abaisse. Pres
+    de 0,02, on vend a 14, pas a 30."""
+    pres = [(14.0, 0.019 + i * 0.0004) for i in range(6)]
+    bas = [(30.0, 0.001 + i * 0.0005) for i in range(8)]
+    plan = _plan_avec_ventes(pres + bas)
+    assert plan.sur_ventes == 1
+    assert plan.result.ev_net == pytest.approx(14.0 * 0.98 * 0.95)
+
+
+def test_des_ventes_lointaines_ne_font_pas_baisser_la_sortie():
+    """Symetrique : des ventes bon marche a haut float ne font pas le prix
+    d'une sortie qui tombe plus bas dans le palier."""
+    hauts = [(10.0, 0.060 + i * 0.001) for i in range(8)]
+    pres = [(25.0, 0.019 + i * 0.0004) for i in range(6)]
+    plan = _plan_avec_ventes(hauts + pres)
     assert plan.sur_ventes == 0
     assert plan.result.ev_net == pytest.approx(20.0 * 0.98 * 0.95)
 

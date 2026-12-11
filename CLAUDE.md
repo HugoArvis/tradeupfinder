@@ -277,6 +277,20 @@ abaissées. Origine : le guide 2026 de slyk (« ajuster les prix de sortie aux
 ventes récentes, pas aux annonces »), et le contrat Overpass annoncé à 131 %
 puis 107 %, arrivé à l'équilibre.
 
+**Le plafond se lit près du float de la sortie, pas sur tout le palier**
+(`CSFloatPricer.prix_vendu_pres`, les `VENTES_PROCHES` = 7 ventes nues les plus
+proches). Mesuré le 11 décembre 2026 sur 30 sorties de plans Mil-Spec, 40
+ventes conclues chacune : le premier quart du palier se **vend** 62 % plus cher
+en Factory New, 35 % en Field-Tested, rien en Well-Worn — la prime de bas
+float n'est plus seulement un prix demandé. Mais un plan prend le panier le
+moins cher qui atteint juste le palier : ses sorties tombent en **haut** du
+palier (position médiane 0,92, 2 sur 30 dans le premier quart), là où les
+ventes sont les plus basses. La médiane du palier y surestimait la sortie
+jusqu'à 20 % (MP5-SD | Gauss, Factory New ; P90 | Randy Rush −13 %).
+Conséquence pour la stratégie : la prime existe, mais nos contrats ne la
+touchent pas ; il n'y a pas de marge cachée dans la valorisation actuelle.
+Viser le bas du palier serait un autre contrat, aux entrées plus chères.
+
 **Une sortie qui se vend moins d'une fois par jour se brade.** Les mêmes ventes
 lues pour la liquidité signalent, sans requête de plus, chaque sortie d'au
 moins 10 % de probabilité (`PROBA_SORTIE_SIGNIFICATIVE`) vendue moins d'une

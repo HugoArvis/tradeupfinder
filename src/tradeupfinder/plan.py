@@ -97,6 +97,10 @@ class CSFloatPricer:
         self.listings_limit = listings_limit
         self._book: dict[str, list[tuple[float, float]]] = {}  # nom -> [(float, prix)]
         self._stats: dict[str, dict | None] = {}
+        # Ventes nues conclues, avec leur float : nom -> [(float, prix)].
+        # Lues pour la liquidite, elles servent aussi a plafonner chaque
+        # sortie au prix paye PRES DE SON FLOAT (`prix_vendu_pres`).
+        self._ventes_nues: dict[str, list[tuple[float, float]]] = {}
         # Ou la SORTIE se revend. Par defaut nulle part ailleurs qu'ici : le
         # prix CSFloat moins 2 %. Mais un contrat ne se juge pas sur ce qu'il
         # vaut, il se juge sur ce qu'on ENCAISSE, et les deux marches ne
@@ -361,7 +365,11 @@ class CSFloatPricer:
             # Trente jours pour la tendance : la reponse porte deja tout
             # l'historique, en lire plus ne coute aucune requete.
             jours = self.source.daily_sales(name, jours=JOURS_TENDANCE)
-            ventes = [v.price for v in self.source.sales_history(name) if v.plain]
+            nues = [v for v in self.source.sales_history(name) if v.plain]
+            ventes = [v.price for v in nues]
+            self._ventes_nues[name] = [
+                (v.float_value, v.price) for v in nues
+                if getattr(v, "float_value", None) is not None]
         except Exception:  # noqa: BLE001 - la liquidite est un complement
             self._stats[name] = None
             return None
@@ -377,6 +385,29 @@ class CSFloatPricer:
             "hausse": hausse_recente(jours),
         }
         return self._stats[name]
+
+    def prix_vendu_pres(self, name: str, float_value: float) -> float | None:
+        """Mediane des ventes nues conclues les plus proches de `float_value`.
+
+        La mediane de tout le palier ne vaut pas pour une sortie donnee : sur
+        CSFloat le float se paie, et ce sont des ventes, pas des annonces.
+        Mesure le 11 decembre 2026 sur 30 sorties de plans, 40 ventes
+        chacune : le premier quart du palier se vend 62 % plus cher en
+        Factory New, 35 % en Field-Tested. Or un plan retient le panier le
+        moins cher qui atteint juste le palier, si bien que ses sorties
+        tombent en HAUT du palier (position mediane 0,92) -- la ou les ventes
+        sont les plus basses. La mediane du palier y surestimait jusqu'a 20 %
+        (MP5-SD | Gauss, Factory New).
+
+        None sous `VENTES_MIN` ventes avec float : l'appelant garde alors la
+        mediane du palier.
+        """
+        ventes = self._ventes_nues.get(name) or []
+        if len(ventes) < VENTES_MIN:
+            return None
+        proches = sorted(ventes, key=lambda v: abs(v[0] - float_value))[:VENTES_PROCHES]
+        prix = sorted(p for _, p in proches)
+        return prix[len(prix) // 2]
 
 
 #: Frais de retrait CSFloat vers la banque, palier le plus haut : 2,5 % sous
@@ -1324,6 +1355,11 @@ CHANCES_MIN = 0.30
 #: volume de 1 (CLAUDE.md).
 VENTES_MIN = 5
 
+#: Ventes retenues autour du float d'une sortie pour la plafonner. Sur les 40
+#: ventes que rend `/history/{nom}/sales`, sept couvrent environ un sixieme du
+#: palier : assez pour une mediane, assez peu pour rester pres du float.
+VENTES_PROCHES = 7
+
 
 def _revaloriser_sur_ventes(plan, pricer, outcomes_map):
     """Abaisse la valeur des sorties a ce qui s'est vraiment vendu.
@@ -1332,6 +1368,10 @@ def _revaloriser_sur_ventes(plan, pricer, outcomes_map):
     annonce est un prix DEMANDE : quand les ventes recentes se sont faites
     plus bas, c'est elles qu'il faut croire. Mesure sur Overpass 2024 : annonce
     a 131 % puis 107 %, contrat a l'equilibre a l'arrivee.
+
+    Le prix retenu est celui des ventes les plus proches du float de la
+    sortie (`prix_vendu_pres`), pas la mediane de tout le palier, que les
+    ventes a bas float tirent vers le haut.
 
     Seulement vers le bas, et sans requete de plus : les ventes de chaque
     sortie du panier sont deja lues pour la liquidite. La selection n'est pas
@@ -1348,9 +1388,14 @@ def _revaloriser_sur_ventes(plan, pricer, outcomes_map):
             continue
         if st.get("ventes_observees", 0) < VENTES_MIN:
             continue
-        pricer.prix_vendus[o.name] = st["prix_median"]
+        # Les ventes proches du float de CETTE sortie, quand elles sont
+        # connues ; la mediane du palier sinon.
+        vendu = pricer.prix_vendu_pres(o.name, o.float_value)
+        if vendu is None:
+            vendu = st["prix_median"]
+        pricer.prix_vendus[o.name] = vendu
         bas = pricer._lowest(o.name)
-        if bas is not None and st["prix_median"] < bas - 1e-9:
+        if bas is not None and vendu < bas - 1e-9:
             abaisses += 1
     if not abaisses:
         return plan
