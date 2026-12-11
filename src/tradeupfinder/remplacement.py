@@ -34,6 +34,10 @@ PROPOSITIONS_MAX = 3
 
 PREFIXE_STATTRAK = "StatTrak™ "
 
+#: Marge de moyenne normalisee sous laquelle un contrat est dit serre : la
+#: meme que `build_plan` garde sous la frontiere (`float_margin`).
+MARGE_FLOAT = 0.005
+
 
 def skin_du_nom(db: SkinDatabase, nom: str) -> tuple[Skin, Wear, bool]:
     """Skin, usure et StatTrak d'un nom de marche ("AK-47 | Redline (Field-Tested)").
@@ -67,6 +71,52 @@ def intervalle_moyenne(sorties: Sequence[tuple[Skin, Wear]]) -> tuple[float, flo
         bas = max(bas, (palier.lo - skin.min_float) / skin.float_span)
         haut = min(haut, (palier.hi - skin.min_float) / skin.float_span)
     return bas, haut
+
+
+def etat_du_float(db: SkinDatabase, payload: dict, items: Sequence) -> dict | None:
+    """Ou en est le float d'un contrat suivi, et ses sorties gardent-elles
+    leur palier ?
+
+    La moyenne porte sur les DIX entrees, normalisees : le float reel des
+    objets achetes, le float prevu des autres. Moyenner les floats affiches
+    est la regle que CLAUDE.md interdit -- c'est elle qui a fait rater le
+    contrat Bank, 0,0789 affiche valant 0,4011 normalise. L'alerte de derive
+    la faisait encore, et sur les seuls objets achetes, comparee a la moyenne
+    des dix du plan.
+
+    None si le plan ne permet pas le calcul (sorties ou noms inconnus de la
+    base) : mieux vaut ne rien dire qu'un chiffre faux.
+    """
+    try:
+        sorties = [skin_du_nom(db, o["name"])[:2] for o in payload.get("outcomes", [])]
+        actuel = [skin_du_nom(db, i.market_hash_name)[0].normalized(i.float_value)
+                  for i in items]
+        prevu = [skin_du_nom(db, e["name"])[0].normalized(e["float"])
+                 for e in payload.get("inputs", [])]
+    except (KeyError, ValueError):
+        return None
+    if not sorties or len(actuel) != TRADEUP_INPUT_COUNT or not prevu:
+        return None
+
+    moyenne = sum(actuel) / len(actuel)
+    moyenne_prevue = sum(prevu) / len(prevu)
+    bas, haut = intervalle_moyenne(sorties)
+    changees = []
+    for skin, palier in sorties:
+        maintenant = output_wear(moyenne, skin)
+        if maintenant is not palier:
+            changees.append({"name": skin.market_hash_name(palier),
+                             "planned": palier.label, "now": maintenant.label})
+    marge = min(moyenne - bas, haut - moyenne)
+    return {
+        "avg_normalized": round(moyenne, 5),
+        "planned_avg_normalized": round(moyenne_prevue, 5),
+        "drift": round(moyenne - moyenne_prevue, 5),
+        # Negative quand la moyenne est deja hors de l'intervalle.
+        "tolerance": round(marge, 5),
+        "tight": marge < MARGE_FLOAT,
+        "changed_outcomes": changees,
+    }
 
 
 def chercher_remplacant(

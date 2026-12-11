@@ -771,6 +771,18 @@ pouvaient pas donner (moyenne des floats affichés), et il a produit du
 Minimal Wear. Coût : 12 requêtes pour une entrée de l'Arabesque, soit plus
 d'une minute à 10 requêtes par minute.
 
+**La dérive d'un contrat suivi se juge comme le contrat lui-même** : en float
+normalisé, sur les dix objets — float réel pour ceux achetés, prévu pour les
+autres —, et par le palier que chaque sortie atteint (`output_wear`), pas par
+un écart de moyenne. C'est `remplacement.etat_du_float`, affiché dans la
+modale ; une marge sous 0,005 (`MARGE_FLOAT`) y devient une alerte.
+L'ancienne alerte (`Contract.actual_avg_float`, retirée) moyennait les floats
+**affichés** des seuls objets achetés : sur le contrat Bank du journal elle
+annonçait un écart nul, alors que ses trois sorties tombaient un palier
+ou deux plus usées que prévu (marge −0,31 en normalisé). Un substitut d'un autre
+skin rend l'écart brut sans objet : 0,34 vaut 0,40 normalisé sur un skin de
+range 0,30–0,40, et 0,68 sur un skin de range 0–0,50.
+
 **Une recette est faite des annonces les MOINS cheres, donc des plus
 fragiles.** Tout autre acheteur faisant le meme calcul les prend avant vous.
 `Plan.deep_cost` recompose donc le panier en ignorant les **3** annonces les

@@ -100,36 +100,19 @@ def test_le_contrat_suit_ce_qui_est_reellement_depense(journal, contrat):
     assert c.spent == pytest.approx(1.15 + prix_prevu)
 
 
-def test_un_substitut_fait_deriver_le_float_moyen(journal, contrat):
-    """Le coeur du sujet : une annonce partie, un substitut, et la sortie change.
-
-    Le plan visait 0.0648 de moyenne, juste sous la frontiere Factory New. Un
-    seul substitut a 0.14 au lieu de 0.0735 suffit a faire passer la moyenne
-    reelle AU-DESSUS de 0.07 -- et la sortie perd un palier d'usure.
-    """
-    for it in contrat.items:
-        journal.mark_purchased(it.id)
-    prevu = journal.contract(contrat.id).actual_avg_float
-    assert prevu == pytest.approx(0.0648)
-    assert prevu < 0.07  # sortie Factory New
-
+def test_un_substitut_remplace_l_objet_perdu(journal, contrat):
+    """Le substitut prend la place de l'objet, avec son float et son prix
+    REELS. Ce qu'il fait au float du contrat se juge ailleurs, en normalise
+    (`remplacement.etat_du_float`) : le journal ne connait pas les ranges."""
     journal.replace_item(
         contrat.items[-1].id,
         name="Desert Eagle | Meteorite (Minimal Wear)",
         float_value=0.14, price=0.95,
     )
-    c = journal.contract(contrat.id)
-
-    assert c.actual_avg_float == pytest.approx(0.07145)
-    assert c.actual_avg_float > 0.07  # la sortie bascule en Minimal Wear
-    assert c.float_drift == pytest.approx(0.00665)
-    substitut = c.items[-1]
+    substitut = journal.contract(contrat.id).items[-1]
     assert not substitut.from_plan and substitut.purchased
-
-
-def test_pas_de_moyenne_sans_achat(journal, contrat):
-    assert journal.contract(contrat.id).actual_avg_float is None
-    assert journal.contract(contrat.id).float_drift is None
+    assert substitut.float_value == 0.14 and substitut.price == 0.95
+    assert journal.contract_of_item(substitut.id).id == contrat.id
 
 
 # --- Verrou d'echange --------------------------------------------------------

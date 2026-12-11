@@ -13,7 +13,9 @@ import pytest
 
 from tradeupfinder.db import SkinDatabase
 from tradeupfinder.remplacement import (
+    MARGE_FLOAT,
     chercher_remplacant,
+    etat_du_float,
     intervalle_moyenne,
     skin_du_nom,
 )
@@ -161,3 +163,48 @@ def test_le_nom_de_marche_garde_le_stattrak_et_retrouve_le_skin():
     assert skin.name == "Arme A" and usure.label == "Minimal Wear" and st
     with pytest.raises(ValueError):
         skin_du_nom(db, "Inconnue (Field-Tested)")
+
+
+# --- Etat du float d'un contrat suivi ----------------------------------------
+
+
+def _plan(float_value=0.36):
+    return {"outcomes": [SORTIE_FT],
+            "inputs": [{"name": "Arme A (Field-Tested)", "float": float_value,
+                        "price": 1.0} for _ in range(10)]}
+
+
+def test_la_derive_se_juge_en_normalise_et_sur_les_paliers_de_sortie():
+    """Un substitut Arme B a 0,34 fait BAISSER la moyenne des floats affiches
+    (0,358 contre 0,36) : l'ancienne alerte se taisait. Normalise sur son
+    range 0,10-0,50, il vaut 0,6 et la moyenne passe a 0,384 -- la sortie
+    quitte le Field-Tested."""
+    db = SkinDatabase.from_dict(RAW)
+    objets = _objets(0.36)
+    objets[0] = Objet("i0", "Arme B (Field-Tested)", 0.34, 0.9)
+
+    etat = etat_du_float(db, _plan(), objets)
+    assert etat["avg_normalized"] == pytest.approx(0.384)
+    assert etat["planned_avg_normalized"] == pytest.approx(0.36)
+    assert etat["drift"] == pytest.approx(0.024)
+    assert etat["tolerance"] < 0 and etat["tight"]
+    assert etat["changed_outcomes"] == [{
+        "name": "Sortie (Field-Tested)", "planned": "Field-Tested",
+        "now": "Well-Worn"}]
+
+
+def test_un_contrat_conforme_au_plan_garde_ses_paliers():
+    db = SkinDatabase.from_dict(RAW)
+    etat = etat_du_float(db, _plan(), _objets(0.36))
+    assert etat["drift"] == 0 and etat["changed_outcomes"] == []
+    # 0,36 contre une frontiere a 0,38 : 0,02 de marge, au-dessus du seuil.
+    assert etat["tolerance"] == pytest.approx(0.02)
+    assert not etat["tight"] and MARGE_FLOAT < 0.02
+
+
+def test_sans_noms_connus_l_etat_du_float_n_est_pas_devine():
+    db = SkinDatabase.from_dict(RAW)
+    plan = {"outcomes": [{"name": "Inconnue (Field-Tested)", "net": 1.0}],
+            "inputs": []}
+    assert etat_du_float(db, plan, _objets(0.36)) is None
+    assert etat_du_float(db, _plan(), _objets(0.36)[:9]) is None

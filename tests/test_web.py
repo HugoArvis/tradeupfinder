@@ -309,18 +309,23 @@ def test_le_contrat_expose_le_reel_et_le_prevu(tmp_path):
     plan = {
         "collection": "Collection A", "cost": 10.0, "net": 15.0, "profit": 5.0,
         "roi": 0.5, "avg_float": 0.05,
-        "inputs": [{"name": f"Arme {i}", "float": 0.05, "price": 1.0,
+        "inputs": [{"name": "Arme A (Factory New)", "float": 0.05, "price": 1.0,
                     "url": f"https://csfloat.com/item/z{i}"} for i in range(10)],
-        "outcomes": [],
+        "outcomes": [{"name": "Sortie A (Factory New)", "probability": 1.0,
+                      "net": 15.0}],
     }
     cid = j.follow(j.save_plan(plan, collection_id="col_a", rarity="mil-spec"))
     j.mark_purchased(j.contract(cid).items[0].id, price=2.5, float_value=0.30)
 
     p = app.contract_payload(j.contract(cid))
-    assert p["planned_cost"] == 10.0 and p["planned_avg_float"] == 0.05
+    assert p["planned_cost"] == 10.0
     assert p["spent"] == 2.5 and p["purchased"] == 1
-    assert p["actual_avg_float"] == 0.3  # un seul achat, a 0.30
-    assert p["float_drift"] == pytest.approx(0.25)
+    # Les DIX entrees, en normalise : 0,30 paye et neuf a 0,05 prevus. La
+    # moyenne 0,075 fait passer la sortie de Factory New a Minimal Wear.
+    etat = p["float_state"]
+    assert etat["avg_normalized"] == pytest.approx(0.075)
+    assert etat["drift"] == pytest.approx(0.025)
+    assert [o["now"] for o in etat["changed_outcomes"]] == ["Minimal Wear"]
     assert not p["complete"] and p["craftable_at"] is None
     assert p["items"][0]["locked"] is True
     assert p["items"][0]["url"] == "https://csfloat.com/item/z0"
