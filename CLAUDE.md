@@ -387,6 +387,33 @@ partagés par `scan --rank`, `inventory --rank` et les deux listes de
 l'application web, qui reclassent **côté client** : réordonner des contrats déjà
 calculés ne doit rien recoûter en quota.
 
+**Mais reclasser ne retrouve pas un panier jeté.** `build_plan` teste chaque
+palier d'usure des sorties et n'en garde **qu'un** par collection : celui du
+meilleur gain espéré. Or ce panier vise souvent une sortie rare et chère au
+prix d'une sortie perdante, quand un palier voisin rendait toutes les sorties
+gagnantes pour une espérance plus faible. Ce second panier était calculé puis
+jeté : aucun classement en aval ne pouvait le faire apparaître. D'où
+l'`objectif` de la sélection (`plan.OBJECTIFS`), choisi au lancement —
+`plan --objectif pire-cas`, `sweep --objectif pire-cas`,
+`python -m tradeupfinder.web --objectif pire-cas` : `"pire_cas"` retient le
+meilleur **rendement de la pire sortie** (`Plan.worst_roi`), puis l'espérance à
+égalité, et les mélanges ne sont gardés que s'ils battent leurs monos sur ce
+même pire cas. Un rendement plutôt qu'un montant : le panier le plus cher a
+souvent le meilleur pire cas en euros et le moins bon par euro engagé.
+
+Deux limites : la sélection compare les paliers **avant**
+`_revaloriser_sur_ventes`, qui peut encore abaisser une sortie — le chiffre
+affiché reste celui d'après ; et `MARGE_PIRE_CAS` (10 %) n'est qu'un seuil
+d'alerte (`[SUR SERRE]` dans `sweep`), car le pire cas est net des frais et de
+la décote de sécurité, mais pas de la décote de revente réelle (~8 % sur
+l'Arabesque) ni de deux semaines de dérive. Un mélange n'est retenu que s'il
+bat ses monos sur le **rendement** de la pire sortie — le critère qui a choisi
+les monos — et de 0,05 $ au moins sur son montant. Le journal ne rend que les
+plans de l'objectif demandé (`objectif=` de `last_swept`, `recent_plans`,
+`latest_profitable`) : un plan `ev` pris pour déjà calculé ferait sauter la
+collection à un balayage `pire_cas`. Un plan sans le champ est un plan `ev`,
+pas une inconnue — c'était le seul objectif.
+
 **Un ordre d'achat ne subit pas le prix, il le fixe** — d'où la commande
 `orders`, qui renverse le calcul : au lieu de `profit = EV − coût(marché)`, elle
 résout `budget = EV / (1 + rendement visé)` et en déduit le prix maximal de
@@ -450,6 +477,17 @@ Trois enseignements :
   lieu de rester à 8 : sans correction à la main, il se serait arrêté à 9 et le
   contrat ne serait jamais complet, sans aucun message. Après toute
   annulation, vérifier la quantité restante.
+
+**La Nova était étroite par erreur de réglage, pas par nécessité.** Les deux
+plafonds calculés à la main (0,308 et 0,514) valent le même float
+**normalisé**, 0,514 : c'est lui que le contrat contraint, pas l'usure. Or
+l'ordre Nova était posé sur le nom de marché Battle-Scarred, donc à partir de
+0,45 — un huitième du palier. Le même contrat acceptait tout float de 0 à
+0,514, Field-Tested et Well-Worn compris. `Plan.csfloat_order_rules` donne
+donc, par skin de la rareté, `[min_float, min + plafond × span]` toutes
+usures confondues, un prix unique et une règle en OU : en mono-collection,
+toute entrée sous le plafond pèse pareil dans l'EV. Aucune règle en mélange,
+où les entrées des deux collections ne pèsent pas pareil.
 
 Le filtre a aussi amené les dix floats sous le plan (normalisé 0,42 contre
 0,51) : les sorties passent du Well-Worn visé au **Field-Tested**. Sans rien y
@@ -643,6 +681,15 @@ inconnu : il ne passe aucun filtre plutôt que d'être supposé. Steam reste
 possible (`sweep --sell-market steam`, `daily`) pour qui capitalise en monnaie
 Steam ; ne plus l'interroger supprime aussi ses 5 minutes d'attente par
 collection quand il refuse.
+
+**Le retrait CSFloat ne frappe que ce qui sort.** 2,5 % sous 2 500 $ de
+ventes cumulées, dégressif jusqu'à 0,5 % au-delà de 100 000 $, sans frais de
+virement (relevé le 4 novembre 2026 ; la page officielle des frais ne se lit
+pas sans navigateur, d'où `FRAIS_RETRAIT` et `plan --frais-retrait`). Il
+n'entre pas dans la valorisation : qui réinvestit sa mise ne retire que le
+gain, et 2,5 % d'un gain ne déplacent ni le point mort ni le classement.
+`Plan.withdrawable` donne les deux chiffres — mise réinvestie, tout retiré —
+et rien pour une revente Steam, dont l'argent ne se retire pas.
 
 **Le TTL se decide dans la SOURCE, pas dans le cache.** `QuoteCache`
 conserve tout ; a chaque lecture `SteamMarket`/`CSFloat` lui impose son propre

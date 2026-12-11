@@ -177,8 +177,13 @@ class App:
     """Etat partage du serveur : base, cle, taches."""
 
     def __init__(self, db: SkinDatabase, api_key: str, *, rate: int = 10,
-                 journal: Journal | None = None):
+                 journal: Journal | None = None, objectif: str = "ev"):
         self.db = db
+        # Panier retenu dans chaque collection par le balayage (voir
+        # `plan.OBJECTIFS`). Fixe au lancement du serveur ; le journal ne rend
+        # que les plans de cet objectif, sans quoi deux balayages sous deux
+        # objectifs se melangeraient a l'affichage comme a la reprise.
+        self.objectif = objectif
         self._api_key = api_key  # jamais expose
         self.rate = rate
         self.batches: dict[str, Batch] = {}
@@ -428,9 +433,12 @@ class App:
         # repartait de la premiere collection et refaisait les memes.
         # Seuls les plans estimes sur le meme marche de revente comptent : un
         # plan revendu sur Steam n'est ni repris ni pris pour deja calcule.
-        vues = self.journal.last_swept(rarity_name, sell_market=MARCHE_REVENTE)
+        # Meme chose pour un plan choisi sous un autre objectif.
+        vues = self.journal.last_swept(rarity_name, sell_market=MARCHE_REVENTE,
+                                       objectif=self.objectif)
         recents = self.journal.recent_plans(rarity_name, RECALCUL_APRES,
-                                            sell_market=MARCHE_REVENTE)
+                                            sell_market=MARCHE_REVENTE,
+                                            objectif=self.objectif)
         a_faire = sorted((c for c in cols if c["id"] not in recents),
                          key=lambda c: vues.get(c["id"], 0.0))
         repris = []
@@ -488,7 +496,8 @@ class App:
                 # Revente estimee sur CSFloat : on y achete et on y revend,
                 # pour retirer l'argent. Steam n'est plus interroge du tout,
                 # ce qui supprime aussi ses minutes d'attente quand il refuse.
-                plan = build_plan(self.db, col, RARITES[batch.rarity], source)
+                plan = build_plan(self.db, col, RARITES[batch.rarity], source,
+                                  objectif=self.objectif)
             except RateLimited:
                 # On NE retire PAS la collection de la file : le quota reviendra
                 # et elle sera retentee. Perdre une collection parce que l'API a
@@ -718,7 +727,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json({
                 "plans": self.app.journal.latest_profitable(
-                    rarity, sell_market=MARCHE_REVENTE),
+                    rarity, sell_market=MARCHE_REVENTE,
+                    objectif=self.app.objectif),
                 "currency": self.app.currency,
             })
         elif route.path == "/api/history":
@@ -843,7 +853,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(*, host: str = "127.0.0.1", port: int = 8765, rate: int = 10,
-          open_browser: bool = True, db_path: str | None = None) -> None:
+          open_browser: bool = True, db_path: str | None = None,
+          objectif: str = "ev") -> None:
     """Demarre l'application locale."""
     key = csfloat_api_key()
     if not key:
@@ -852,7 +863,8 @@ def serve(*, host: str = "127.0.0.1", port: int = 8765, rate: int = 10,
         )
 
     handler = type("BoundHandler", (Handler,),
-                   {"app": App(SkinDatabase.load(db_path), key, rate=rate)})
+                   {"app": App(SkinDatabase.load(db_path), key, rate=rate,
+                                objectif=objectif)})
     # 127.0.0.1 et pas 0.0.0.0 : le serveur detient une cle API, il n'a rien a
     # faire sur le reseau local.
     serveur = ThreadingHTTPServer((host, port), handler)
@@ -1491,6 +1503,12 @@ function carte(p, planId, archive) {
       <span>gain <b class="pos">+${p.profit.toFixed(2)}</b></span>
       <span>chances de gagner
         <b>${((p.win_probability || 0) * 100).toFixed(0)}%</b></span>
+      ${p.withdrawable_profit !== null && p.withdrawable_profit !== undefined
+        ? `<span title="Après ${((p.withdraw_fee || 0) * 100).toFixed(1)} % de
+          frais de retrait CSFloat, mise réinvestie. En retirant tout :
+          ${(p.withdrawable_all_out || 0).toFixed(2)}.">retirable
+          <b>${p.withdrawable_profit >= 0 ? '+' : ''}${p.withdrawable_profit.toFixed(2)}</b></span>`
+        : ''}
       ${p.repetitions ? `<span title="Nombre de contrats pour que l'avantage
         se distingue du hasard (95 %). Un seul contrat reste un tirage.">à
         répéter <b>~${p.repetitions}×</b></span>` : ''}
@@ -1500,6 +1518,7 @@ function carte(p, planId, archive) {
     ${detailAnnonces(p)}
     ${detailPaniersSuivants(p)}
     ${detailOrdres(p)}
+    ${detailOrdreCsfloat(p)}
     <details>
       <summary>Ce que le contrat peut sortir
         (${p.outcomes.length} issue${p.outcomes.length > 1 ? 's' : ''})</summary>
@@ -1549,9 +1568,10 @@ function voies(p) {
       <td class="num">${p.net.toFixed(2)}</td>
       <td class="num">point mort</td>
       <td class="muted libre">au plus <b>${plafond.toFixed(2)}</b> par entrée,
-        au-delà le contrat ne rapporte plus · filtre de float à régler pour
-        garder la sortie au même palier · répétable, délai de remplissage en
-        cours de mesure</td></tr>`);
+        au-delà le contrat ne rapporte plus · ${p.csfloat_order
+          ? 'réglages du filtre ci-dessous' : 'filtre de float à régler pour '
+            + 'garder la sortie au même palier'} · répétable, 10 exemplaires en
+        ≈ 3,5 jours sur un filtre large (test réel, octobre 2026)</td></tr>`);
   } else if (p.float_subi_ok === false) {
     lignes.push(`<tr><td><b>Ordre d’achat ${revente}</b></td>
       <td class="num neg">impossible</td><td class="num">—</td>
@@ -1719,6 +1739,36 @@ function detailOrdres(p) {
     ${bloques ? `<p class="muted"><b>${bloques} ligne(s) sous le plancher de
       ${(p.order_floor ?? 0.03).toFixed(2).replace('.', ',')} de ${revente}</b> : aucun rabais ne peut les sauver, l’ordre ne
       serait jamais servi.</p>` : ''}
+  </details>`;
+}
+
+// Les reglages d'un ordre CSFloat, prets a recopier. Le plafond de float de
+// chaque skin a ete calcule a la main pour le premier test ; un plafond
+// normalise commun garde la sortie au palier quelle que soit l'entree recue.
+function detailOrdreCsfloat(p) {
+  const o = p.csfloat_order;
+  if (!o || !(o.skins || []).length) return '';
+  return `<details>
+    <summary>Poser un ordre sur CSFloat — ${o.skins.length} skin(s), au plus
+      ${o.max_price.toFixed(2)} l’unité</summary>
+    <p class="muted">Onglet <b>Advanced</b>, une règle par skin, reliées en
+    <b>OU</b> : tous donnent la même chance à chaque sortie, et un filtre large
+    se remplit plus vite — 10/10 en 84 h sur un filtre large, cinq fois plus
+    lent sur un filtre étroit (test réel, octobre 2026). Un float plus bas que
+    le plafond ne gêne jamais.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Skin</th><th class="num">Float min</th>
+        <th class="num">Float max</th><th>Usures couvertes</th></tr></thead>
+      <tbody>${o.skins.map(s => `<tr><td>${s.name}</td>
+        <td class="num">${s.float_min.toFixed(4)}</td>
+        <td class="num prof">${s.float_max.toFixed(4)}</td>
+        <td>${s.wears.join(', ')}</td></tr>`).join('')}</tbody>
+    </table></div>
+    <p class="muted">Prix maximal <b>${o.max_price.toFixed(2)}</b> par entrée
+    pour viser +${Math.round(o.target_roi * 100)} %,
+    <b>${o.breakeven_price.toFixed(2)}</b> au point mort. Après une vente annulée
+    par le vendeur, vérifier la quantité restante : CSFloat la décompte quand
+    même.</p>
   </details>`;
 }
 
@@ -2450,12 +2500,16 @@ def main(argv: list[str] | None = None) -> int:
                    help="requetes CSFloat par minute")
     p.add_argument("--no-open", action="store_true")
     p.add_argument("--db", default=None)
+    p.add_argument("--objectif", default="ev", choices=("ev", "pire-cas"),
+                   help="panier retenu par le balayage dans chaque collection : "
+                        "ev (defaut) ou pire-cas, le meilleur rendement de la "
+                        "pire sortie")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING)
     serve(port=args.port, rate=args.rate, open_browser=not args.no_open,
-          db_path=args.db)
+          db_path=args.db, objectif=args.objectif.replace("-", "_"))
     return 0
 
 

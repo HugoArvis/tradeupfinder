@@ -383,6 +383,8 @@ def test_le_payload_du_balayage_convertit_tous_les_montants():
         worst_profit = 1.0
         best_profit = 3.0
         all_outcomes_profitable = True
+        worst_roi = 0.09
+        objectif = "ev"
         downgrade_profit = -1.0
         replis = 0
         alt_cost = 14.0            # le meme panier coute plus cher sur Steam
@@ -421,6 +423,15 @@ def test_le_payload_du_balayage_convertit_tous_les_montants():
                 {"name": "B", "quantity": 1, "market_price": 0.05,
                  "order_price": 0.04, "below_floor": False},
             )
+
+        def withdrawable(self, fee=0.025):
+            return 2.0 * (1 - fee), 12.0 * (1 - fee) - 10.0
+
+        def csfloat_order_rules(self, target_roi=0.20):
+            return {"normalized_cap": 0.42, "max_price": 1.0,
+                    "breakeven_price": 1.2, "target_roi": target_roi,
+                    "skins": [{"name": "X", "float_min": 0.0,
+                               "float_max": 0.42, "wears": ["Factory New"]}]}
 
     d = cli._plan_payload(FauxPlan(), "EUR", 0.8779)
 
@@ -461,6 +472,15 @@ def test_le_payload_du_balayage_convertit_tous_les_montants():
     # decide si un ordre peut etre place, pas celle du calcul.
     assert a["below_floor"] is False and b["below_floor"] is False
     assert b["order_price"] == pytest.approx(0.0351, abs=1e-4)
+    # L'ordre CSFloat : ses prix se convertissent, ses floats non.
+    o = d["csfloat_order"]
+    assert o["max_price"] == pytest.approx(0.8779)
+    assert o["breakeven_price"] == pytest.approx(1.2 * 0.8779, abs=1e-4)
+    assert o["normalized_cap"] == 0.42 and o["skins"][0]["float_max"] == 0.42
+    # Le gain retirable : un montant, il se convertit ; le taux non.
+    assert d["withdrawable_profit"] == pytest.approx(1.95 * 0.8779, abs=1e-4)
+    assert d["withdrawable_all_out"] == pytest.approx(1.7 * 0.8779, abs=1e-4)
+    assert d["withdraw_fee"] == 0.025
 
 
 # --- Devise de la commande plan ---------------------------------------------
@@ -567,16 +587,22 @@ def test_sweep_enregistre_les_melanges_gagnants(monkeypatch, tmp_path):
         result=types.SimpleNamespace(unpriced_probability=0.0, profitability=1.0,
                                      ev_profit=0.1),
         valorisation_de_repli=False, replis=0, alt_profitability=None,
-        fragile=False, deep_profitability=1.0, sorties_peu_liquides=(), sorties_en_hausse=())
+        fragile=False, deep_profitability=1.0, sorties_peu_liquides=(),
+        sorties_en_hausse=(), all_outcomes_profitable=False, worst_roi=None)
     essais = []
+    objectifs = []
 
-    def melanges(db, col, plan, candidats, rarity, source, deadline=None):
+    def melanges(db, col, plan, candidats, rarity, source, deadline=None,
+                 objectif="ev"):
         essais.append([c.id for c, _ in candidats])
+        objectifs.append(objectif)
         if not candidats:
             return []
         autre = candidats[0][0]
         return [types.SimpleNamespace(nom=f"{col.name} + {autre.name} (6/4)",
-                                      remplissage=autre)]
+                                      remplissage=autre,
+                                      all_outcomes_profitable=True,
+                                      worst_roi=0.12)]
 
     chemin = tmp_path / "j.db"
     monkeypatch.setattr(cli, "build_plan", lambda *a, **k: faux_plan)
@@ -589,9 +615,12 @@ def test_sweep_enregistre_les_melanges_gagnants(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "Journal", lambda: Journal(chemin))
     monkeypatch.setattr(cli, "csfloat_api_key", lambda k: "cle")
     code = cli.main(["sweep", "--rarity", "mil-spec", "--collections",
-                     "The Bank Collection", "The Dust 2 Collection"])
+                     "The Bank Collection", "The Dust 2 Collection",
+                     "--objectif", "pire-cas"])
 
     assert code == 10
+    # L'objectif suit jusqu'aux melanges, sous son nom interne.
+    assert objectifs == ["pire_cas", "pire_cas"]
     assert essais[0] == [] and len(essais[1]) == 1
     ids = [r[0] for r in sqlite3.connect(chemin).execute(
         "SELECT collection_id FROM plans")]
