@@ -183,13 +183,21 @@ def dossier_unites() -> Path:
     return Path.home() / ".config" / "systemd" / "user"
 
 
+#: Objectifs de selection acceptes par `sweep --objectif`, forme de la CLI.
+OBJECTIFS_MINUTEUR = ("ev", "pire-cas")
+
+
 def unites_systemd(racine: Path | None = None, python: str | None = None,
-                   minutes: int = MINUTES_LINUX) -> dict[str, str]:
+                   minutes: int = MINUTES_LINUX,
+                   objectif: str = "ev") -> dict[str, str]:
     """Le service et le minuteur, par nom de fichier.
 
     Construits sans rien ecrire, pour qu'un test les verifie. Les chemins sont
     entre guillemets : le dossier du projet peut contenir des espaces.
+    `objectif` passe a `sweep` par l'environnement, comme la duree.
     """
+    if objectif not in OBJECTIFS_MINUTEUR:
+        raise ValueError(f"Objectif inconnu : {objectif!r}")
     base = racine or Path(__file__).resolve().parents[2]
     python = python or sys.executable
     script = base / "scripts" / "balayage.sh"
@@ -205,6 +213,7 @@ Type=oneshot
 WorkingDirectory={base}
 Environment="PYTHON={python}"
 Environment="MAX_MINUTES={minutes}"
+Environment="OBJECTIF={objectif}"
 Environment=PYTHONIOENCODING=utf-8
 # Le script attend lui-meme le reseau (5 min) et sort en code 75 sans lui.
 ExecStart="{script}"
@@ -226,6 +235,18 @@ Persistent=true
 WantedBy=timers.target
 """
     return {f"{UNITE}.service": service, f"{UNITE}.timer": minuteur}
+
+
+def unite_installee_ailleurs(contenu: str, racine: Path | None = None) -> bool:
+    """L'unite installee vise-t-elle un autre dossier que ce projet ?
+
+    Mesure le 11 decembre 2026 : le projet deplace de "projets vscode" a
+    "projets_vscode", le service echouait toutes les 15 minutes (203/EXEC,
+    script introuvable) et aucun plan n'avait ete calcule depuis 10 jours --
+    sans rien dans data/balayage.log, puisque le script ne demarrait jamais.
+    """
+    base = racine or Path(__file__).resolve().parents[2]
+    return f"WorkingDirectory={base}\n" not in contenu
 
 
 def equivalent_cron(racine: Path | None = None) -> str:
