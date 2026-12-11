@@ -30,7 +30,8 @@ done
 PYTHON="${PYTHON:-python3}"
 
 "$PYTHON" -m tradeupfinder.cli sweep --rarity "${RARETE:-mil-spec}" --rate 8 \
-    --max-minutes "${MAX_MINUTES:-60}" >> data/balayage.log 2>&1
+    --max-minutes "${MAX_MINUTES:-60}" --objectif "${OBJECTIF:-ev}" \
+    >> data/balayage.log 2>&1
 code=$?
 
 echo "[$(date '+%d/%m/%Y %H:%M:%S')] code $code" >> data/balayage.log

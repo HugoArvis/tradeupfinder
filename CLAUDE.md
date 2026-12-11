@@ -817,7 +817,20 @@ sort en code **3** quand le verrou est pris ; le service `systemd` accepte 3 et
 nuit. Une fois par jour, 60 minutes, `Persistent=true` pour rattraper au
 démarrage un passage manqué — l'équivalent de `StartWhenAvailable`. Dans les
 unités, un `$` littéral s'écrit `$$`, et les chemins sont entre guillemets : le
-dossier du projet contient un espace.
+dossier du projet peut contenir un espace. `schedule --install --objectif
+pire-cas` fait chercher au passage quotidien les contrats gagnants quelle que
+soit la sortie (variable `OBJECTIF` de `balayage.sh`).
+
+**Déplacer le dossier du projet casse deux choses, sans un mot.** Mesuré le
+11 décembre 2026, après le passage de `projets vscode` à `projets_vscode` :
+le service échouait toutes les 15 minutes en `203/EXEC` (script introuvable)
+et **aucun plan n'avait été calculé depuis 10 jours** — rien dans
+`data/balayage.log`, le script ne démarrant jamais. Et l'installation
+« editable » du venv pointait toujours vers l'ancien `src` : `import
+tradeupfinder` échouait. Après tout déplacement : `python -m pip install -e
+".[dev]"` puis `schedule --install`. `schedule` sans argument signale
+désormais une unité installée pour un autre dossier
+(`unite_installee_ailleurs`).
 
 **Au réveil d'un portable, le réseau n'est pas là.** Mesuré le 15 octobre 2026 :
 passage parti à 10:00, Wi-Fi absent plus de 5 minutes, `sweep` en échec sur le

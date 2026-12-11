@@ -252,3 +252,37 @@ def test_sans_reseau_le_script_sort_en_echec_temporaire(tmp_path):
     assert r.returncode == 75
     assert not (tmp_path / "sweep_lance").exists()
     assert "pas de reseau" in (racine / "data" / "balayage.log").read_text()
+
+
+def test_le_minuteur_transmet_l_objectif_au_balayage(tmp_path):
+    """Le balayage quotidien peut chercher les contrats gagnants quelle que
+    soit la sortie : l'objectif passe par l'environnement, comme la duree."""
+    from pathlib import Path
+
+    import pytest
+
+    from tradeupfinder.schedule import UNITE, unites_systemd
+
+    assert 'Environment="OBJECTIF=ev"' in unites_systemd(tmp_path, "/py")[f"{UNITE}.service"]
+    service = unites_systemd(tmp_path, "/py", objectif="pire-cas")[f"{UNITE}.service"]
+    assert 'Environment="OBJECTIF=pire-cas"' in service
+    with pytest.raises(ValueError):
+        unites_systemd(tmp_path, "/py", objectif="pire_cas")  # forme interne
+    script = Path(__file__).resolve().parents[1] / "scripts" / "balayage.sh"
+    assert '--objectif "${OBJECTIF:-ev}"' in script.read_text(encoding="utf-8")
+
+
+def test_une_unite_installee_pour_un_autre_dossier_est_reperee(tmp_path):
+    """Mesure le 11 decembre 2026 : projet deplace, service en echec 10 jours
+    sans un mot dans le journal du balayage."""
+    from pathlib import Path
+
+    from tradeupfinder.schedule import UNITE, unite_installee_ailleurs, unites_systemd
+
+    ancien = tmp_path / "projets vscode" / "tradeupfinder"
+    nouveau = tmp_path / "projets_vscode" / "tradeupfinder"
+    installe = unites_systemd(ancien, "/py")[f"{UNITE}.service"]
+    assert unite_installee_ailleurs(installe, nouveau)
+    assert not unite_installee_ailleurs(installe, ancien)
+    # Un dossier dont le nom prolonge l'autre n'est pas le meme dossier.
+    assert unite_installee_ailleurs(installe, Path(str(ancien) + "-copie"))

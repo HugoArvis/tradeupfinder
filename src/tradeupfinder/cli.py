@@ -69,6 +69,7 @@ from .daily import (
 from .schedule import (
     HEURE_LINUX,
     MINUTES_LINUX,
+    OBJECTIFS_MINUTEUR,
     UNITE,
     dossier_unites,
     equivalent_cron,
@@ -78,6 +79,7 @@ from .schedule import (
     supporte_systemd,
     survivantes,
     taches,
+    unite_installee_ailleurs,
     unites_systemd,
 )
 from .refresh import DEFAULT_DRIFT_THRESHOLD, collection_roles, refresh_quotes
@@ -1286,7 +1288,7 @@ def _schedule_systemd(args) -> int:
 
     if args.install:
         dossier.mkdir(parents=True, exist_ok=True)
-        for nom, contenu in unites_systemd().items():
+        for nom, contenu in unites_systemd(objectif=args.objectif).items():
             (dossier / nom).write_text(contenu, encoding="utf-8")
         script = Path(__file__).resolve().parents[2] / "scripts" / "balayage.sh"
         script.chmod(script.stat().st_mode | 0o111)
@@ -1298,7 +1300,8 @@ def _schedule_systemd(args) -> int:
                   file=sys.stderr)
             return 1
         print(f"  {UNITE:<32} installe : tous les jours a {HEURE_LINUX}, "
-              f"{MINUTES_LINUX} min, rattrape au demarrage")
+              f"{MINUTES_LINUX} min, objectif {args.objectif}, rattrape au "
+              f"demarrage")
         print(f"  unites dans {dossier}")
         print("  sortie dans data/balayage.log -- rien n'est lance maintenant.")
         return 0
@@ -1311,6 +1314,15 @@ def _schedule_systemd(args) -> int:
         print("  python -m tradeupfinder.cli schedule --install")
         return 0
     print((r.stdout or "").strip())
+    service = dossier / f"{UNITE}.service"
+    if service.exists() and unite_installee_ailleurs(
+            service.read_text(encoding="utf-8", errors="replace")):
+        # Le minuteur se declenche, le service echoue avant meme le script :
+        # rien n'arrive dans data/balayage.log, rien ne previent.
+        print()
+        print("ATTENTION : le service installe vise un autre dossier -- projet "
+              "deplace ? Il echoue a chaque passage. Pour le corriger :")
+        print("  python -m tradeupfinder.cli schedule --install")
     journal = Path(__file__).resolve().parents[2] / "data" / "balayage.log"
     if journal.exists():
         fins = [l for l in journal.read_text(encoding="utf-8",
@@ -2089,6 +2101,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="enregistrer les deux passages quotidiens")
     s.add_argument("--remove", action="store_true",
                    help="retirer les taches planifiees")
+    s.add_argument("--objectif", default="ev", choices=OBJECTIFS_MINUTEUR,
+                   help="objectif du balayage quotidien (Linux) : ev, le "
+                        "meilleur gain espere (defaut) ; pire-cas, les "
+                        "contrats gagnants quelle que soit la sortie")
 
     s = sub.add_parser("cache", help="etat du cache de prix")
     s.add_argument("--prune", type=float, nargs="?", const=30.0, default=None,
