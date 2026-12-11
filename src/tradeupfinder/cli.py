@@ -39,7 +39,7 @@ from .plan import (
 from .pricing.csfloat import CSFloat
 from .pricing.http import RateLimited
 from .gold import GOLD_INPUT_COUNT, scan_crates
-from .journal import Journal
+from .journal import Journal, cle_de_reprise
 from .inventory import (
     best_tradeups as best_inventory_tradeups,
     closest_gaps as inventory_gaps,
@@ -1527,12 +1527,19 @@ def _balayer(args) -> int:
     # memes -- le meme piege que le TTL qui ne remontait pas jusqu'a la source.
     # Seuls les plans estimes sur le meme marche de revente, et choisis sous
     # le meme objectif, comptent comme deja calcules.
+    # Parmi les jamais calculees, les plus prometteuses d'abord, d'apres les
+    # plans des autres objectifs.
     vues = journal.last_swept(args.rarity, sell_market=marche, objectif=objectif)
-    cols.sort(key=lambda c: vues.get(c.id, 0.0))
-    jamais = sum(1 for c in cols if c.id not in vues)
+    potentiel = journal.potentiel(args.rarity, sell_market=marche)
+    cols.sort(key=lambda c: cle_de_reprise(c.id, vues, potentiel))
+    jamais = [c for c in cols if c.id not in vues]
     if jamais:
-        print(f"  {jamais} collection(s) jamais calculee(s), traitees en "
+        print(f"  {len(jamais)} collection(s) jamais calculee(s), traitees en "
               f"premier.", file=sys.stderr)
+        promises = sum(1 for c in jamais if potentiel.get(c.id, 0.0) >= 1.0)
+        if promises:
+            print(f"  dont {promises} deja vue(s) au-dessus du point mort sous "
+                  f"un autre objectif, en tete de file.", file=sys.stderr)
 
     print(f"{len(cols)} collections a calculer en {rarity.label}.", file=sys.stderr)
     print(f"  ACHAT sur CSFloat, REVENTE estimee sur {marche}. Les prix "

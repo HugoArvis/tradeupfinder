@@ -181,6 +181,25 @@ def _retenu(payload: dict, sell_market: str | None, objectif: str | None) -> boo
     return _du_marche(payload, sell_market) and _de_l_objectif(payload, objectif)
 
 
+# Une collection sans aucun plan connu se range au point mort : inconnu n'est
+# pas perdant. Elle passe apres celles qu'un autre objectif a vues rentables,
+# avant celles qu'il a vues perdantes.
+POTENTIEL_INCONNU = 1.0
+
+
+def cle_de_reprise(cid: str, vues: dict[str, float],
+                   potentiel: dict[str, float]) -> tuple[float, float]:
+    """Ordre d'un balayage : jamais calculees d'abord, puis les plus anciennes.
+
+    Parmi les jamais calculees, les plus prometteuses d'abord, selon le
+    dernier plan d'un autre objectif (`Journal.potentiel`). Sans ce second
+    critere, le premier balayage `pire_cas` a pris les collections dans
+    l'ordre de la base : 5 sur 88 par passage, trois semaines avant d'avoir
+    vu les 8 que les plans `ev` donnaient au-dessus du point mort.
+    """
+    return (vues.get(cid, 0.0), -potentiel.get(cid, POTENTIEL_INCONNU))
+
+
 class Journal:
     """Acces au journal. Sans dependance : SQLite de la bibliotheque standard."""
 
@@ -318,6 +337,33 @@ class Journal:
                 cid = r["collection_id"]
                 sortie[cid] = max(sortie.get(cid, 0.0), r["created_at"])
         return sortie
+
+    def potentiel(self, rarity: str, *, sell_market: str | None = None) -> dict[str, float]:
+        """Derniere profitabilite connue de chaque collection, TOUT objectif confondu.
+
+        Sert a ordonner un balayage parmi les collections jamais calculees
+        sous son objectif : le plan d'un autre objectif ne se reprend pas,
+        mais il dit ou chercher. Sur un meme panier, la pire sortie vaut au
+        plus l'esperance : la profitabilite d'un plan `ev` borne donc celle
+        d'un plan `pire_cas`, aux variations de prix pres. Seul le marche de
+        revente filtre -- un plan revendu ailleurs n'a pas la meme valeur.
+        Les melanges (`a+b`) ne sont pas des collections et restent dehors.
+        """
+        sortie: dict[str, tuple[float, float]] = {}
+        for r in self._conn.execute(
+            "SELECT collection_id, created_at, payload FROM plans WHERE rarity = ?",
+            (rarity,),
+        ):
+            payload = json.loads(r["payload"])
+            p = payload.get("profitability")
+            if p is None or "+" in r["collection_id"]:
+                continue
+            if not _du_marche(payload, sell_market):
+                continue
+            avant = sortie.get(r["collection_id"])
+            if avant is None or r["created_at"] > avant[0]:
+                sortie[r["collection_id"]] = (r["created_at"], float(p))
+        return {cid: p for cid, (_, p) in sortie.items()}
 
     def recent_plans(
         self, rarity: str, max_age: float, *, sell_market: str | None = None,
