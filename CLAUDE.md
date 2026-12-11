@@ -813,6 +813,17 @@ anciennes — et s'arrête proprement à `--max-minutes` (150 par défaut, sous 
 limite de 3 h de la tâche). La couverture se complète alors en quelques nuits
 au lieu de stagner.
 
+Parmi les jamais calculées, **les plus prometteuses d'abord**
+(`journal.cle_de_reprise`) : le dernier plan d'un **autre** objectif ne se
+reprend pas, mais il dit où chercher. Sur un même panier, la pire sortie vaut
+au plus l'espérance, donc la profitabilité d'un plan `ev` borne celle d'un plan
+`pire_cas`, aux variations de prix près (`Journal.potentiel`). Une collection
+sans aucun plan se range au point mort. Mesuré le 11 décembre 2026 : le premier
+balayage `pire_cas` calculait 5 collections sur 88 par passage, dans l'ordre de
+la base ; les 7 que les plans `ev` donnaient au-dessus du point mort étaient
+aux rangs 1 à 72, soit environ quinze jours pour les avoir toutes vues. Elles
+passent aux rangs 0 à 6.
+
 **Le budget doit se vérifier À L'INTÉRIEUR d'une collection**, pas seulement
 entre deux. Une seule collection peut prendre des heures : chaque cotation paie
 75 s de backoff quand un marché refuse, et certaines ont plus de **cent**

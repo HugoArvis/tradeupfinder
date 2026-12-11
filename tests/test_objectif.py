@@ -180,3 +180,42 @@ def test_le_journal_ne_rend_que_les_plans_de_l_objectif_demande(tmp_path):
                                  objectif="pire_cas")
     assert [l["collection_id"] for l in lignes] == ["sur"]
     j.close()
+
+
+def test_le_potentiel_vient_du_dernier_plan_de_tout_objectif(tmp_path):
+    """Le plan d'un autre objectif ne se reprend pas, mais il dit ou chercher."""
+    from tradeupfinder.journal import Journal
+
+    j = Journal(tmp_path / "j.db")
+    base = {"collection": "A", "cost": 1.0, "net": 1.2, "profit": 0.2,
+            "roi": 0.2, "avg_float": 0.1, "inputs": [], "outcomes": []}
+    j.save_plan({**base, "profitability": 1.10, "sell_market": "CSFloat"},
+                collection_id="a", rarity="mil-spec")
+    j.save_plan({**base, "profitability": 0.80, "sell_market": "CSFloat",
+                 "objectif": "pire_cas"}, collection_id="a", rarity="mil-spec")
+    # Revendu sur Steam : une autre valeur, pas un indice pour CSFloat.
+    j.save_plan({**base, "profitability": 1.50, "sell_market": "Steam"},
+                collection_id="b", rarity="mil-spec")
+    # Un melange n'est pas une collection a balayer.
+    j.save_plan({**base, "profitability": 1.30, "sell_market": "CSFloat"},
+                collection_id="a+c", rarity="mil-spec")
+    j._conn.execute("UPDATE plans SET created_at = created_at - 100 "
+                    "WHERE payload NOT LIKE '%pire_cas%'")
+    j._conn.commit()
+
+    assert j.potentiel("mil-spec", sell_market="CSFloat") == {"a": 0.80}
+    assert j.potentiel("mil-spec", sell_market="Steam") == {"b": 1.50}
+    j.close()
+
+
+def test_les_jamais_calculees_passent_par_ordre_de_promesse():
+    """Vues rentables par un autre objectif, puis inconnues, puis perdantes ;
+    une collection deja calculee sous l'objectif passe apres toutes."""
+    from tradeupfinder.journal import cle_de_reprise
+
+    vues = {"faite": 1000.0}
+    potentiel = {"faite": 2.0, "bonne": 1.12, "moyenne": 1.02,
+                 "perdante": 0.60}
+    ids = ["perdante", "faite", "inconnue", "moyenne", "bonne"]
+    ids.sort(key=lambda c: cle_de_reprise(c, vues, potentiel))
+    assert ids == ["bonne", "moyenne", "inconnue", "perdante", "faite"]

@@ -41,7 +41,7 @@ from .inventory import (
     summary as inventory_summary,
 )
 from . import verrou
-from .journal import Journal
+from .journal import Journal, cle_de_reprise
 from .models import Rarity
 from .plan import CSFloatPricer, Plan, build_plan, plan_payload
 from .pricing.csfloat import CSFloat
@@ -434,14 +434,16 @@ class App:
         # repartait de la premiere collection et refaisait les memes.
         # Seuls les plans estimes sur le meme marche de revente comptent : un
         # plan revendu sur Steam n'est ni repris ni pris pour deja calcule.
-        # Meme chose pour un plan choisi sous un autre objectif.
+        # Meme chose pour un plan choisi sous un autre objectif -- qui sert
+        # en revanche a mettre en tete les collections prometteuses.
         vues = self.journal.last_swept(rarity_name, sell_market=MARCHE_REVENTE,
                                        objectif=self.objectif)
         recents = self.journal.recent_plans(rarity_name, RECALCUL_APRES,
                                             sell_market=MARCHE_REVENTE,
                                             objectif=self.objectif)
+        potentiel = self.journal.potentiel(rarity_name, sell_market=MARCHE_REVENTE)
         a_faire = sorted((c for c in cols if c["id"] not in recents),
-                         key=lambda c: vues.get(c["id"], 0.0))
+                         key=lambda c: cle_de_reprise(c["id"], vues, potentiel))
         repris = []
         for c in cols:
             if c["id"] in recents:

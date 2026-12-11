@@ -276,6 +276,26 @@ def test_le_balayage_commence_par_le_jamais_calcule_puis_le_plus_ancien(
     j.close()
 
 
+def test_le_balayage_pire_cas_commence_par_les_collections_prometteuses(
+        tmp_path, monkeypatch):
+    """Jamais calculees toutes deux sous "pire_cas", col_b passe en tete :
+    son plan "ev" etait au-dessus du point mort, celui de col_a en dessous."""
+    appels: list[str] = []
+    app, j = _app_journal(tmp_path, monkeypatch, appels)
+    app.objectif = "pire_cas"
+    j.save_plan({**_plan_journal("Collection A"), "profitability": 0.7},
+                collection_id="col_a", rarity="mil-spec")
+    j.save_plan({**_plan_journal("Collection B"), "profitability": 1.1},
+                collection_id="col_b", rarity="mil-spec")
+
+    batch = app.start_batch("mil-spec")
+    _attendre(batch, "finished")
+
+    assert appels == ["col_b", "col_a"]
+    assert batch.reused == 0
+    j.close()
+
+
 # --- Fuite de secret ---------------------------------------------------------
 
 
