@@ -46,6 +46,7 @@ from .models import Rarity
 from .plan import CSFloatPricer, Plan, build_plan, plan_payload
 from .pricing.csfloat import CSFloat
 from .pricing.http import RateLimited
+from .remplacement import chercher_remplacant
 
 log = logging.getLogger(__name__)
 
@@ -590,6 +591,26 @@ class App:
         """
         return plan_payload(plan, self.currency, self.conv)
 
+    def remplacant(self, item_id: str) -> dict:
+        """Les annonces qui remplacent un objet perdu sans changer les sorties.
+
+        Une requete CSFloat par usure lue (voir `remplacement`). Les prix du
+        plan et ceux des annonces doivent compter dans la meme devise : le cout
+        du contrat additionne les uns et les autres.
+        """
+        contrat = self.journal.contract_of_item(item_id)
+        if contrat is None:
+            raise KeyError(item_id)
+        payload = self.journal.plan_payload(contrat.plan_id) or {}
+        self.load_currency()
+        devise = payload.get("currency", "USD")
+        if devise != self.currency:
+            raise ValueError(f"le plan compte en {devise} et le compte en "
+                             f"{self.currency} : les prix ne s'additionnent pas")
+        source = CSFloat(self._api_key, calls_per_minute=self.rate)
+        return chercher_remplacant(self.db, payload, contrat.items, item_id,
+                                   source, conv=self.conv)
+
     def contract_payload(self, c) -> dict:
         """Etat d'un contrat : le REEL confronte a ce qui etait prevu.
 
@@ -820,6 +841,17 @@ class Handler(BaseHTTPRequestHandler):
             item = corps.get("item")
             if not item:
                 self._json({"error": "objet manquant"}, 400)
+                return
+            if corps.get("action") == "remplacant":
+                try:
+                    self._json(self.app.remplacant(item))
+                except KeyError:
+                    self._json({"error": "objet inconnu"}, 404)
+                except RateLimited:
+                    self._json({"error": "quota CSFloat epuise, reessayez plus "
+                                         "tard"}, 429)
+                except ValueError as exc:
+                    self._json({"error": str(exc)}, 400)
                 return
             if corps.get("action") == "annuler":
                 j.unmark_purchased(item)
@@ -2148,7 +2180,10 @@ function detailContrat(c) {
     const actions = i.purchased
       ? '<button class="ghost sm" data-item="' + i.id + '" data-act="annuler">Annuler l’achat</button>'
       : (i.url ? '<a class="buy" href="' + i.url + '" target="_blank">Acheter</a> ' : '') +
-        '<button class="sm" data-item="' + i.id + '" data-act="acheter">Acheté</button>';
+        '<button class="sm" data-item="' + i.id + '" data-act="acheter">Acheté</button> ' +
+        '<button class="ghost sm" data-remp="' + i.id + '" title="Annonce partie ou ' +
+        'vendeur qui annule : chercher une annonce qui garde chaque sortie à son ' +
+        'palier">Remplaçant</button>';
     return '<tr class="' + (i.purchased ? 'done' : '') + '"><td>' + i.name +
       (i.from_plan ? '' : ' <span class="tag">substitut</span>') +
       '</td><td class="num">' + i.float.toFixed(4) +
@@ -2181,6 +2216,7 @@ function detailContrat(c) {
     <div class="scroll"><table><thead><tr><th>Objet</th>
       <th class="num">Float</th><th class="num">Prix</th><th>Verrou</th><th></th>
       </tr></thead><tbody>${lignes}</tbody></table></div>
+    <div id="remplacants"></div>
     ${boutonOnglets(c.items.filter(i => !i.purchased).map(i => i.url))}
   </div>
   <div class="modale-pied">
@@ -2191,6 +2227,45 @@ function detailContrat(c) {
     </div>
     <button class="ghost neutre" data-fermer="1" autofocus>Annuler</button>
   </div>`;
+}
+
+// Les annonces qui remplacent une entree perdue. Les neuf autres floats sont
+// fixes : un substitut choisi a l'oeil peut faire changer une sortie de
+// palier et rendre perdant un contrat sur. Le serveur ne propose que celles
+// qui gardent chaque sortie a son palier, la moins chere d'abord.
+function attr(texte) {
+  return String(texte).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+}
+
+function propositionsRemplacant(r, itemId) {
+  const plage = r.normalized_range;
+  const entete = `<div class="etape">Remplaçant de ${r.item}</div>
+    ${plage ? `<p class="muted">Float normalisé admis : ${plage[0].toFixed(3)}
+    à ${plage[1].toFixed(3)} · ${r.requests} requête(s) CSFloat.</p>` : ''}`;
+  if (!(r.proposals || []).length) {
+    return entete + `<p class="neg">Aucune annonce ne convient :
+      ${r.reason || 'rien dans la plage admise'}.</p>`;
+  }
+  const lignes = r.proposals.map(p => `<tr>
+    <td>${p.name}</td>
+    <td class="num">${p.float.toFixed(4)}</td>
+    <td class="num">${p.price.toFixed(2)}
+      <span class="muted">${p.price_change >= 0 ? '+' : ''}${p.price_change.toFixed(2)}</span></td>
+    <td class="num">${p.cost.toFixed(2)}</td>
+    <td class="num ${p.all_profitable ? 'pos' : 'neg'}">${p.worst_profit >= 0 ? '+' : ''}${p.worst_profit.toFixed(2)}</td>
+    <td class="num">${p.tolerance.toFixed(4)}</td>
+    <td>${p.url ? `<a class="buy" href="${p.url}" target="_blank">Acheter</a> ` : ''}
+      <button class="sm" data-item="${itemId}" data-act="remplacer"
+        data-name="${attr(p.name)}" data-float="${p.float}" data-price="${p.price}"
+        data-listing="${attr(p.listing_id || '')}">Achetée</button></td></tr>`).join('');
+  return entete + `<div class="scroll"><table><thead><tr><th>Annonce</th>
+      <th class="num">Float</th><th class="num">Prix</th>
+      <th class="num">Coût des 10</th><th class="num">Pire cas</th>
+      <th class="num" title="Marge de la moyenne normalisée avant une frontière :
+ce que les entrées encore à acheter peuvent dériver">Tolérance</th><th></th>
+    </tr></thead><tbody>${lignes}</tbody></table></div>
+    <p class="muted">Achetez l’annonce sur CSFloat, puis cliquez « Achetée » :
+    elle prend la place de l’entrée perdue dans le contrat.</p>`;
 }
 
 function ouvrirContrat(id) {
@@ -2252,9 +2327,32 @@ document.addEventListener('click', async e => {
     document.querySelector('.tab[data-pane="contrats"]').click();
     return;
   }
+  const rp = e.target.closest('[data-remp]');
+  if (rp) {
+    banniere('Recherche d’un remplaçant : une requête CSFloat par usure lue, '
+      + 'jusqu’à une minute.');
+    const r = await fetch('/api/item', {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({item: rp.dataset.remp, action: 'remplacant'})})
+      .then(x => x.json());
+    cacherBanniere();
+    if (r.error) { banniere(r.error, true); return; }
+    const zone = $('#remplacants');
+    if (zone) {
+      zone.innerHTML = propositionsRemplacant(r, rp.dataset.remp);
+      zone.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+    }
+    return;
+  }
   const it = e.target.closest('[data-item]');
   if (it) {
     const corps = {item: it.dataset.item, action: it.dataset.act};
+    if (it.dataset.act === 'remplacer') {
+      corps.name = it.dataset.name;
+      corps.float = it.dataset.float;
+      corps.price = it.dataset.price;
+      corps.listing_id = it.dataset.listing;
+    }
     if (it.dataset.act === 'acheter') {
       const p = prompt('Prix réellement payé (vide = prix du plan)');
       if (p) corps.price = p;

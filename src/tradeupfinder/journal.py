@@ -512,6 +512,13 @@ class Journal:
             return None
         return self._build_contract(row)
 
+    def contract_of_item(self, item_id: str) -> Contract | None:
+        """Le contrat auquel appartient un objet, ou None."""
+        row = self._conn.execute(
+            "SELECT contract_id FROM items WHERE id = ?", (item_id,)
+        ).fetchone()
+        return None if row is None else self.contract(row["contract_id"])
+
     def contracts(self, *, include_done: bool = True) -> list[Contract]:
         sql = """SELECT c.*, p.collection_name, p.rarity, p.cost, p.avg_float, p.profit
                  FROM contracts c JOIN plans p ON p.id = c.plan_id"""
