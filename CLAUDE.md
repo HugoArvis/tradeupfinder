@@ -754,6 +754,23 @@ ecart.
   126 % a ~107 %. L'echelle des prix est **raide** en bas de gamme : prendre
   cinq exemplaires coute bien plus que cinq fois le moins cher.
 
+**Remplacer une entrée perdue se calcule, ne se choisit pas à l'œil.** Un
+vendeur qui annule laisse neuf floats déjà fixés : le substitut doit tenir dans
+ce qui reste du budget de float, sinon une sortie change de palier — vers le
+haut comme vers le bas, un meilleur palier n'étant pas un palier plus cher.
+`remplacement.chercher_remplacant` (bouton « Remplaçant » d'un contrat suivi)
+tire des paliers prévus l'intervalle du float normalisé du substitut, ne lit
+que les usures qui le recoupent, dans la même collection et la même rareté
+que l'objet perdu, et juge chaque annonce par `output_wear` lui-même. Aucune
+sortie n'est cotée : à paliers inchangés, leur valeur est celle du plan, et
+seul le coût bouge. Vérifié sur les deux contrats réels du journal : sur
+l'Arabesque, chaque float acheté tombe dans l'intervalle calculé ; sur le
+contrat Bank de septembre, l'outil répond qu'aucun substitut n'est possible —
+c'est exact, le plan visait des sorties Factory New que ses entrées ne
+pouvaient pas donner (moyenne des floats affichés), et il a produit du
+Minimal Wear. Coût : 12 requêtes pour une entrée de l'Arabesque, soit plus
+d'une minute à 10 requêtes par minute.
+
 **Une recette est faite des annonces les MOINS cheres, donc des plus
 fragiles.** Tout autre acheteur faisant le meme calcul les prend avant vous.
 `Plan.deep_cost` recompose donc le panier en ignorant les **3** annonces les

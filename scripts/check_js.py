@@ -202,6 +202,23 @@ const __cas = [
   ['contrat avec derive de float',
    () => carteContrat({ ...__contrat, purchased: 3, float_drift: 0.004,
                         actual_avg_float: 0.134 })],
+  // Le remplacant d'une entree perdue : nom avec apostrophe et "|", une
+  // proposition perdante, et le cas sans annonce admise.
+  ['remplacant propose',
+   () => propositionsRemplacant({ item: "SSG 08 | Death's Head (Field-Tested)",
+     normalized_range: [0.06, 0.56], requests: 3, currency: 'EUR',
+     proposals: [{ name: "SSG 08 | Death's Head (Field-Tested)", float: 0.3,
+                   price: 0.8, listing_id: 'b"1', url: 'https://csfloat.com/item/1',
+                   cost: 9.8, price_change: -0.2, worst_profit: 5.2,
+                   worst_roi: 0.53, all_profitable: true, tolerance: 0.004 },
+                 { name: 'Arme | X (Field-Tested)', float: 0.31, price: 7,
+                   listing_id: null, url: null, cost: 16, price_change: 6,
+                   worst_profit: -1, worst_roi: -0.06, all_profitable: false,
+                   tolerance: 0.003 }] }, 'i0')],
+  ['remplacant introuvable',
+   () => propositionsRemplacant({ item: 'Arme | X (Field-Tested)',
+     normalized_range: null, requests: 0, proposals: [],
+     reason: 'aucun float ne garde toutes les sorties' }, 'i0')],
 ];
 
 let __ko = 0;

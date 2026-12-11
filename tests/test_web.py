@@ -717,3 +717,69 @@ def test_une_grille_suivie_de_contenu_garde_un_espace_en_dessous():
         "les cartes d'une grille devraient perdre leur marge"
     assert re.search(r"\.grille[^{]*\{[^}]*margin-bottom:\s*(?!0)", css), \
         "la grille elle-meme doit garder un espace sous elle"
+
+
+# --- Remplacant d'une entree perdue ------------------------------------------
+
+
+def _contrat_suivi(tmp_path, devise="EUR"):
+    from tradeupfinder.journal import Journal
+
+    journal = Journal(tmp_path / "j.db")
+    payload = {
+        "collection": "Collection A", "currency": devise,
+        "cost": 10.0, "net": 15.0, "profit": 5.0, "roi": 0.5, "avg_float": 0.36,
+        "inputs": [{"name": "Arme A (Field-Tested)", "float": 0.36, "price": 1.0,
+                    "url": f"https://csfloat.com/item/l{k}"} for k in range(10)],
+        "outcomes": [{"name": "Sortie A (Field-Tested)", "probability": 1.0,
+                      "net": 15.0}],
+    }
+    pid = journal.save_plan(payload, collection_id="col_a", rarity="mil-spec")
+    cid = journal.follow(pid)
+    return journal, journal.contract(cid)
+
+
+def test_le_remplacant_se_cherche_depuis_le_contrat_suivi(tmp_path, monkeypatch):
+    """Les neuf autres entrees du contrat fixent la plage de float ; les prix
+    CSFloat sont convertis dans la devise du plan avant d'etre additionnes."""
+    from types import SimpleNamespace
+
+    journal, contrat = _contrat_suivi(tmp_path)
+    app = App(SkinDatabase.from_dict(RAW_DB), "cle", journal=journal)
+    monkeypatch.setattr(app, "load_currency", lambda: None)
+    app.currency, app.rate_usd = "EUR", 0.5
+
+    class Faux:
+        def __init__(self, *a, **k):
+            pass
+
+        def listings(self, name, limit=30):
+            if name == "Arme A (Field-Tested)":
+                return [SimpleNamespace(price=2.0, float_value=0.30,
+                                        listing_id="neuve"),
+                        SimpleNamespace(price=0.1, float_value=0.30,
+                                        listing_id="l3")]   # deja au contrat
+            return []
+
+    monkeypatch.setattr("tradeupfinder.web.CSFloat", Faux)
+    perdu = contrat.items[0].id
+    r = app.remplacant(perdu)
+
+    (p,) = r["proposals"]
+    assert p["listing_id"] == "neuve"
+    assert p["price"] == pytest.approx(1.0)          # 2 USD a 0,5
+    assert p["cost"] == pytest.approx(10.0)
+    assert p["worst_profit"] == pytest.approx(5.0)
+    assert journal.contract_of_item(perdu).id == contrat.id
+
+
+def test_le_remplacant_refuse_deux_devises(tmp_path, monkeypatch):
+    journal, contrat = _contrat_suivi(tmp_path, devise="USD")
+    app = App(SkinDatabase.from_dict(RAW_DB), "cle", journal=journal)
+    monkeypatch.setattr(app, "load_currency", lambda: None)
+    app.currency = "EUR"
+    monkeypatch.setattr("tradeupfinder.web.CSFloat", lambda *a, **k: None)
+    with pytest.raises(ValueError, match="USD"):
+        app.remplacant(contrat.items[0].id)
+    with pytest.raises(KeyError):
+        app.remplacant("inconnu")
