@@ -117,9 +117,10 @@ def test_une_sortie_sans_prix_fait_du_pire_cas_la_perte_de_la_mise():
     assert rendement_pire_cas(SimpleNamespace(outcomes=(), cost=10.0)) is None
 
 
-def _faux_plan(ev_profit, worst_profit):
+def _faux_plan(ev_profit, worst_profit, cost=10.0):
     return SimpleNamespace(result=SimpleNamespace(ev_profit=ev_profit),
-                           worst_profit=worst_profit)
+                           worst_profit=worst_profit,
+                           worst_roi=worst_profit / cost)
 
 
 def test_un_melange_doit_battre_ses_monos_sur_le_pire_cas():
@@ -128,10 +129,21 @@ def test_un_melange_doit_battre_ses_monos_sur_le_pire_cas():
     gourmand = _faux_plan(1.50, -0.20)
     assert _bat_ses_monos(gourmand, monos, "ev")
     assert not _bat_ses_monos(gourmand, monos, "pire_cas")
-    # Pire cas meilleur de plus de 0,05 $ que le meilleur mono.
+    # Pire cas meilleur de plus de 0,05 $ que le meilleur mono, a mise egale.
     prudent = _faux_plan(0.90, 0.20)
     assert _bat_ses_monos(prudent, monos, "pire_cas")
     assert not _bat_ses_monos(prudent, monos, "ev")
+
+
+def test_un_melange_plus_cher_doit_battre_ses_monos_par_euro_engage():
+    """Le pire cas des monos se juge en rendement : un melange ne passe pas en
+    misant plus pour un meilleur pire cas en euros."""
+    monos = (_faux_plan(0.80, 0.10),)                # +1 % sur 10
+    cher = _faux_plan(0.90, 0.20, cost=40.0)        # +0,5 % sur 40
+    assert not _bat_ses_monos(cher, monos, "pire_cas")
+    # Et un meilleur rendement a quelques centimes ne suffit pas non plus.
+    a_peine = _faux_plan(0.90, 0.12, cost=8.0)      # +1,5 %, +0,02 $
+    assert not _bat_ses_monos(a_peine, monos, "pire_cas")
 
 
 def test_le_marqueur_du_balayage_distingue_un_pire_cas_serre():
@@ -144,3 +156,27 @@ def test_le_marqueur_du_balayage_distingue_un_pire_cas_serre():
     assert "SERRE" in _marque_sur(faux(MARGE_PIRE_CAS / 2))
     assert "SERRE" not in _marque_sur(faux(MARGE_PIRE_CAS + 0.05))
     assert "SUR" in _marque_sur(faux(MARGE_PIRE_CAS + 0.05))
+
+
+def test_le_journal_ne_rend_que_les_plans_de_l_objectif_demande(tmp_path):
+    """Un plan "ev" pris pour deja calcule ferait sauter la collection a un
+    balayage "pire_cas", et l'application melangerait les deux."""
+    from tradeupfinder.journal import Journal
+
+    j = Journal(tmp_path / "j.db")
+    base = {"collection": "A", "cost": 1.0, "net": 1.2, "profit": 0.2,
+            "roi": 0.2, "profitability": 1.2, "avg_float": 0.1,
+            "sell_market": "CSFloat", "inputs": [], "outcomes": []}
+    # Un plan d'avant l'objectif : pas de champ, donc choisi sur l'esperance.
+    j.save_plan(base, collection_id="ancien", rarity="mil-spec")
+    j.save_plan({**base, "objectif": "pire_cas"}, collection_id="sur",
+                rarity="mil-spec")
+
+    assert set(j.last_swept("mil-spec", objectif="ev")) == {"ancien"}
+    assert set(j.last_swept("mil-spec", objectif="pire_cas")) == {"sur"}
+    assert set(j.last_swept("mil-spec")) == {"ancien", "sur"}
+    assert set(j.recent_plans("mil-spec", 3600, objectif="pire_cas")) == {"sur"}
+    lignes = j.latest_profitable("mil-spec", sell_market="CSFloat",
+                                 objectif="pire_cas")
+    assert [l["collection_id"] for l in lignes] == ["sur"]
+    j.close()

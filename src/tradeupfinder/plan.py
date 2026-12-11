@@ -1067,15 +1067,23 @@ GAIN_MIN_MELANGE = 0.05
 def _bat_ses_monos(mixte, monos, objectif) -> bool:
     """Le melange fait-il mieux que le meilleur de ses contrats mono ?
 
-    Meme ecart minimal dans les deux objectifs (`GAIN_MIN_MELANGE`, en USD) :
-    sur le gain espere avec "ev", sur le gain de la pire sortie avec
-    "pire_cas". Un melange qui ne fait que gagner en esperance en degradant le
-    pire cas n'a rien a faire dans un balayage de contrats surs.
+    Avec "ev", sur le gain espere, d'au moins `GAIN_MIN_MELANGE` (USD). Avec
+    "pire_cas", sur le RENDEMENT de la pire sortie -- le critere qui a choisi
+    les monos (`_cle_objectif`) -- et, pour ne pas retenir un melange a
+    quelques centimes, sur son gain d'au moins le meme ecart. Juger le
+    melange sur le seul montant laissait passer un panier plus cher, meilleur
+    en euros et moins bon par euro engage. Un melange qui ne fait que gagner
+    en esperance en degradant le pire cas n'a rien a faire dans un balayage
+    de contrats surs.
     """
     if objectif == "pire_cas":
-        a_battre = [p.worst_profit for p in monos if p.worst_profit is not None]
-        return (mixte.worst_profit is not None and bool(a_battre)
-                and mixte.worst_profit > max(a_battre) + GAIN_MIN_MELANGE)
+        connus = [p for p in monos
+                  if p.worst_roi is not None and p.worst_profit is not None]
+        if mixte.worst_roi is None or mixte.worst_profit is None or not connus:
+            return False
+        return (mixte.worst_roi > max(p.worst_roi for p in connus)
+                and mixte.worst_profit
+                > max(p.worst_profit for p in connus) + GAIN_MIN_MELANGE)
     meilleur_mono = max(p.result.ev_profit for p in monos)
     return mixte.result.ev_profit > meilleur_mono + GAIN_MIN_MELANGE
 

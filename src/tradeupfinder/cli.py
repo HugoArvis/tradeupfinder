@@ -1513,9 +1513,9 @@ def _balayer(args) -> int:
     # puis les plus anciennes. Un balayage coupe par le quota ou par la limite
     # de duree repartirait sinon de la premiere et referait eternellement les
     # memes -- le meme piege que le TTL qui ne remontait pas jusqu'a la source.
-    # Seuls les plans estimes sur le meme marche de revente comptent comme
-    # deja calcules.
-    vues = journal.last_swept(args.rarity, sell_market=marche)
+    # Seuls les plans estimes sur le meme marche de revente, et choisis sous
+    # le meme objectif, comptent comme deja calcules.
+    vues = journal.last_swept(args.rarity, sell_market=marche, objectif=objectif)
     cols.sort(key=lambda c: vues.get(c.id, 0.0))
     jamais = sum(1 for c in cols if c.id not in vues)
     if jamais:

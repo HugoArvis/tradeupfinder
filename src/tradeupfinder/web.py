@@ -180,8 +180,9 @@ class App:
                  journal: Journal | None = None, objectif: str = "ev"):
         self.db = db
         # Panier retenu dans chaque collection par le balayage (voir
-        # `plan.OBJECTIFS`). Fixe au lancement du serveur : deux balayages
-        # sous deux objectifs se melangeraient dans le meme journal.
+        # `plan.OBJECTIFS`). Fixe au lancement du serveur ; le journal ne rend
+        # que les plans de cet objectif, sans quoi deux balayages sous deux
+        # objectifs se melangeraient a l'affichage comme a la reprise.
         self.objectif = objectif
         self._api_key = api_key  # jamais expose
         self.rate = rate
@@ -432,9 +433,12 @@ class App:
         # repartait de la premiere collection et refaisait les memes.
         # Seuls les plans estimes sur le meme marche de revente comptent : un
         # plan revendu sur Steam n'est ni repris ni pris pour deja calcule.
-        vues = self.journal.last_swept(rarity_name, sell_market=MARCHE_REVENTE)
+        # Meme chose pour un plan choisi sous un autre objectif.
+        vues = self.journal.last_swept(rarity_name, sell_market=MARCHE_REVENTE,
+                                       objectif=self.objectif)
         recents = self.journal.recent_plans(rarity_name, RECALCUL_APRES,
-                                            sell_market=MARCHE_REVENTE)
+                                            sell_market=MARCHE_REVENTE,
+                                            objectif=self.objectif)
         a_faire = sorted((c for c in cols if c["id"] not in recents),
                          key=lambda c: vues.get(c["id"], 0.0))
         repris = []
@@ -723,7 +727,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json({
                 "plans": self.app.journal.latest_profitable(
-                    rarity, sell_market=MARCHE_REVENTE),
+                    rarity, sell_market=MARCHE_REVENTE,
+                    objectif=self.app.objectif),
                 "currency": self.app.currency,
             })
         elif route.path == "/api/history":

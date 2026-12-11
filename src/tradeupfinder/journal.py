@@ -177,6 +177,23 @@ def _du_marche(payload: dict, sell_market: str | None) -> bool:
     return sell_market is None or payload.get("sell_market") == sell_market
 
 
+def _de_l_objectif(payload: dict, objectif: str | None) -> bool:
+    """Le plan a-t-il ete choisi sous `objectif` ? None : tout passe.
+
+    Deux objectifs retiennent deux paniers differents dans la meme
+    collection : un plan "ev" pris pour deja calcule ferait sauter la
+    collection a un balayage "pire_cas", et l'application les montrerait cote
+    a cote sans les distinguer. Contrairement au marche de revente, l'absence
+    du champ n'est pas une inconnue : tout plan anterieur a l'objectif a ete
+    choisi sur le gain espere, c'est-a-dire "ev".
+    """
+    return objectif is None or payload.get("objectif", "ev") == objectif
+
+
+def _retenu(payload: dict, sell_market: str | None, objectif: str | None) -> bool:
+    return _du_marche(payload, sell_market) and _de_l_objectif(payload, objectif)
+
+
 class Journal:
     """Acces au journal. Sans dependance : SQLite de la bibliotheque standard."""
 
@@ -233,7 +250,7 @@ class Journal:
 
     def latest_profitable(
         self, rarity: str, *, seuil: float = 1.0, max_age: float = 36 * 3600,
-        sell_market: str | None = None,
+        sell_market: str | None = None, objectif: str | None = None,
     ) -> list[dict]:
         """Derniers plans RENTABLES d'une rarete, un par collection.
 
@@ -248,7 +265,8 @@ class Journal:
 
         `sell_market` ne garde que les plans valorises sur ce marche : un plan
         estime sur Steam compte en monnaie Steam, il ne se lit pas a cote d'un
-        plan estime en argent retirable.
+        plan estime en argent retirable. `objectif` de meme : seuls les plans
+        choisis sous cet objectif (voir `_de_l_objectif`).
         """
         rows = self._conn.execute(
             """SELECT * FROM plans WHERE rarity = ? AND created_at >= ?
@@ -262,7 +280,7 @@ class Journal:
             if r["collection_id"] in vus:
                 continue
             payload = json.loads(r["payload"])
-            if not _du_marche(payload, sell_market):
+            if not _retenu(payload, sell_market, objectif):
                 continue
             vus.add(r["collection_id"])
             # `profitability` manque aux plans enregistres avant son
@@ -284,7 +302,8 @@ class Journal:
         sortie.sort(key=lambda d: -d["profitability"])
         return sortie
 
-    def last_swept(self, rarity: str, *, sell_market: str | None = None) -> dict[str, float]:
+    def last_swept(self, rarity: str, *, sell_market: str | None = None,
+                   objectif: str | None = None) -> dict[str, float]:
         """Quand chaque collection a-t-elle ete calculee pour la derniere fois ?
 
         Sert a REPRENDRE un balayage la ou il s'est arrete. Sans cet ordre, un
@@ -293,9 +312,10 @@ class Journal:
         memes, sans jamais atteindre les autres.
 
         Avec `sell_market`, une collection seulement estimee sur un autre
-        marche compte comme jamais calculee : son plan ne sert pas.
+        marche compte comme jamais calculee : son plan ne sert pas. Meme chose
+        avec `objectif` pour une collection calculee sous un autre objectif.
         """
-        if sell_market is None:
+        if sell_market is None and objectif is None:
             rows = self._conn.execute(
                 """SELECT collection_id, MAX(created_at) AS dernier FROM plans
                    WHERE rarity = ? GROUP BY collection_id""",
@@ -307,13 +327,14 @@ class Journal:
             "SELECT collection_id, created_at, payload FROM plans WHERE rarity = ?",
             (rarity,),
         ):
-            if _du_marche(json.loads(r["payload"]), sell_market):
+            if _retenu(json.loads(r["payload"]), sell_market, objectif):
                 cid = r["collection_id"]
                 sortie[cid] = max(sortie.get(cid, 0.0), r["created_at"])
         return sortie
 
     def recent_plans(
-        self, rarity: str, max_age: float, *, sell_market: str | None = None
+        self, rarity: str, max_age: float, *, sell_market: str | None = None,
+        objectif: str | None = None,
     ) -> dict[str, tuple[str, dict]]:
         """Le dernier plan de chaque collection calculee depuis `max_age` s.
 
@@ -333,7 +354,7 @@ class Journal:
             if r["collection_id"] in sortie:
                 continue
             payload = json.loads(r["payload"])
-            if _du_marche(payload, sell_market):
+            if _retenu(payload, sell_market, objectif):
                 sortie[r["collection_id"]] = (r["id"], payload)
         return sortie
 

@@ -406,9 +406,13 @@ Deux limites : la sélection compare les paliers **avant**
 affiché reste celui d'après ; et `MARGE_PIRE_CAS` (10 %) n'est qu'un seuil
 d'alerte (`[SUR SERRE]` dans `sweep`), car le pire cas est net des frais et de
 la décote de sécurité, mais pas de la décote de revente réelle (~8 % sur
-l'Arabesque) ni de deux semaines de dérive. La formule de probabilité
-multi-collection, encore incertaine, n'y entre pas : un contrat gagnant quelle
-que soit la sortie l'est quelles que soient les probabilités.
+l'Arabesque) ni de deux semaines de dérive. Un mélange n'est retenu que s'il
+bat ses monos sur le **rendement** de la pire sortie — le critère qui a choisi
+les monos — et de 0,05 $ au moins sur son montant. Le journal ne rend que les
+plans de l'objectif demandé (`objectif=` de `last_swept`, `recent_plans`,
+`latest_profitable`) : un plan `ev` pris pour déjà calculé ferait sauter la
+collection à un balayage `pire_cas`. Un plan sans le champ est un plan `ev`,
+pas une inconnue — c'était le seul objectif.
 
 **Un ordre d'achat ne subit pas le prix, il le fixe** — d'où la commande
 `orders`, qui renverse le calcul : au lieu de `profit = EV − coût(marché)`, elle
